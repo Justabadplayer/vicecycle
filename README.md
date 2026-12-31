@@ -5,14 +5,10 @@ ViceCycle is a Windows application that lets you ride a bicycle in GTA VI using 
 - Bluetooth speed, cadence and heart rate sensor support
 - Pedaling input based on real cycling speed and cadence
 - Controller support for steering, braking and camera movement
-- Customizable in-game cycling HUD
 - Live workout statistics and heart rate zones
 - Workout recording, recovery, history and CSV/FIT export
 - Workout summaries and optional virtual route tracking
 - Automatic sensor reconnection
-- Configurable cycling sensitivity and wheel circumference
-- Demo mode for testing without sensors
-- Offline operation with no account required
 
 ## Controls
 
