@@ -27,7 +27,3 @@ ViceCycle is a Windows application that lets you ride a bicycle in GTA VI using 
 | Toggle cycling | Ctrl + Alt + F8 |
 | Toggle HUD | Ctrl + Alt + F9 |
 | Emergency stop | Ctrl + Alt + F12 |
-
-## Development
-
-ViceCycle is currently in active development. The workout upgrade passed 90 local automated tests and desktop simulation, including independent FIT decoding. Windows release builds run through GitHub Actions. Actual hardware, SDK and Strava compatibility still need testing.
