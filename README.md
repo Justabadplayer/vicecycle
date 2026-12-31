@@ -1,6 +1,6 @@
 # ViceCycle — indoor cycling bridge
 
-**Version 0.2.0-rc.2 · Windows 11 x64 release candidate**
+**Version 0.2.0-rc.3 · Windows 11 x64 release candidate**
 
 Use your real bicycle's BLE speed and cadence sensors to drive an offline in-game bicycle through configurable keyboard input while retaining a physical controller's normal steering, camera, braking and interactions. The application runs locally, without an account, game-file changes, injected code, paid services or driver installation.
 
@@ -8,7 +8,7 @@ This candidate has passed desktop simulation and automated tests. Actual Windows
 
 ## Installation
 
-After the Windows build and prerelease have been published, download the `ViceCycle-0.2.0-rc.2-Windows-x64.zip` release asset from this repository. Extract the entire archive and open `ViceCycle/ViceCycle.exe`. Keep the bundled `_internal` directory next to the executable. No Python, IDE, terminal, or administrator privilege is needed for normal use. The build is unsigned; use only a trusted release and compare its SHA-256 checksum with the accompanying file.
+After the Windows build and prerelease have been published, download the `ViceCycle-0.2.0-rc.3-Windows-x64.zip` release asset from this repository. Extract the entire archive and open `ViceCycle/ViceCycle.exe`. Keep the bundled `_internal` directory next to the executable. No Python, IDE, terminal, or administrator privilege is needed for normal use. The build is unsigned; use only a trusted release and compare its SHA-256 checksum with the accompanying file.
 
 The application opens its setup guide on first launch. BLE runtime availability is checked automatically. If BLE discovery fails, use the Devices troubleshooting guidance; demo mode remains available even without an adapter.
 
@@ -42,7 +42,10 @@ Game displays a clear enabled/armed, arming or disabled status, alongside the co
 
 - Start, pause, resume and end a workout on **Ride**. Cycling control and recording are independent.
 - History stores elapsed active time, measured distance, average/max speed, average cadence, HR average/min/max where available, and timestamped samples. Export the selected workout as CSV; missing readings are blank. Demo workouts are explicitly labeled.
-- The overlay is a resizable, movable ordinary desktop topmost window; opacity and click-through are configurable. It is not a game hook and may be hidden by exclusive fullscreen. Use borderless/windowed mode or the dashboard on another monitor if necessary.
+- Click **Show HUD** on Ride, or press **Ctrl+Alt+F9** (configurable). The compact HUD uses the live speed, cadence and heart-rate readings and the current workout's active elapsed time and accumulated distance. A dash means the sensor is unavailable; no watts are invented.
+- Five color bands and a moving marker show heart rate as a percentage of the configurable maximum-HR reference: Z1 50–59%, Z2 60–69%, Z3 70–79%, Z4 80–89%, Z5 90%+. Below 50% is labeled below Z1. The initial 200 BPM reference is illustrative, not a measurement or individualized target. Set your own reference in Settings. No heart-rate reading means no marker.
+- In **Settings**, choose HUD opacity (25–100%), scale (75–250%), a corner preset (selected game monitor) or Custom position, and click-through. For manual positioning turn click-through off, drag the HUD anywhere or resize using its bottom-right grip, then re-enable click-through. HUD-only settings can be saved during a workout. Geometry and visibility are remembered on normal app close or Save settings; hotkey toggles avoid synchronous disk writes while cycling.
+- The Windows HUD is a native, non-activating topmost layered window (not injected into the game). It uses no keyboard focus and no controller interception. Borderless windowed mode is recommended; exclusive fullscreen and another application's topmost/exclusive surfaces may obscure it. Keep click-through on while riding. Configurable hotkeys may conflict with runner shortcuts; pick an unused chord. The actual GTA VI rendering/input behavior still needs testing on your machine.
 - Settings, device IDs, profiles and workouts stay in `%LOCALAPPDATA%\ViceCycle`. No data is uploaded by the application. Changing wheel calibration or profiles is blocked during an active workout.
 
 ## Compatibility and limitations
@@ -69,7 +72,9 @@ Source files are organized by responsibility:
 - `vicecycle/bluetooth.py`: asynchronous BLE worker and realistic demo packets.
 - `vicecycle/windows.py`: Win32 foreground checks, SendInput, XInput, watchdog and single instance.
 - `vicecycle/storage.py`: atomic settings/profiles, SQLite sessions and CSV.
-- `vicecycle/app.py`: native Tk interface, setup, settings and overlay.
+- `vicecycle/app.py`: native Tk dashboard, setup, settings and HUD integration.
+- `vicecycle/hud.py`: retained HUD data model, zone math and shared drawing layout.
+- `vicecycle/hud_window.py`: native Win32 non-activating layered HUD; Tk development preview.
 - `vicecycle/ui_smoke.py`: actual application simulation workflow.
 - `tests/`: automated regression suite.
 - `.github/workflows/windows.yml`: tests, Windows portable build, package smoke test, checksum, prerelease.
@@ -96,4 +101,5 @@ See [VALIDATION.md](VALIDATION.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md), an
 - [Bluetooth CSC service specification](https://files.bluetooth.com/wp-content/uploads/2024/10/CSCS_SPEC_V10.pdf)
 - [Bleak WinRT backend](https://bleak.readthedocs.io/en/stable/backends/windows.html)
 - [Microsoft SendInput](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput)
+- [Win32 extended window styles](https://learn.microsoft.com/windows/win32/winmsg/extended-window-styles) and [mouse activation](https://learn.microsoft.com/windows/win32/inputdev/wm-mouseactivate)
 - [PyInstaller operating modes](https://pyinstaller.org/en/stable/operating-mode.html)

@@ -4,7 +4,7 @@ from dataclasses import asdict,fields
 from pathlib import Path
 import csv, json, os, sqlite3, time, uuid, tempfile
 from datetime import datetime, timezone
-from .core import Config, Reading
+from .core import Config, Reading, parse_hotkey
 
 def data_dir():
     base=Path(os.environ.get("LOCALAPPDATA",Path.home()/".local/share"))
@@ -37,8 +37,17 @@ class Preferences:
         self.config=self.parse(self.saved.get("config",{}))
     @staticmethod
     def parse(d):
-        try:return Config(**{k:v for k,v in d.items() if k in {f.name for f in fields(Config)}}).validate()
-        except (AttributeError,TypeError,ValueError):return Config()
+        try:
+            vals={k:v for k,v in d.items() if k in {f.name for f in fields(Config)}}
+            # Upgrading old settings must not reset a working pedal mapping
+            # merely because the newly introduced default HUD chord overlaps.
+            if "overlay_hotkey" not in vals:
+                defaults=Config()
+                used={parse_hotkey(vals.get(k,getattr(defaults,k)))[-1] for k in ("toggle_key","stop_key")}
+                used.update(vals.get(k,getattr(defaults,k)) for k in ("pedal_key","sprint_key"))
+                vals["overlay_hotkey"]=next("CTRL+ALT+"+k for k in ("F9","F10","F11","F7","F6","F5") if k not in used)
+            return Config(**vals).validate()
+        except (AttributeError,TypeError,ValueError,StopIteration):return Config()
     def save(self):
         atomic_json(self.path,dict(config=asdict(self.config),devices=self.devices,
                                   profiles=self.profiles,initialized=self.initialized))

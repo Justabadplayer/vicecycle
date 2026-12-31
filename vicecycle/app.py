@@ -9,6 +9,8 @@ from .core import Config,SensorHub,CyclingController,KEYS
 from .bluetooth import BluetoothWorker,SimulatedSensors
 from .storage import Preferences,Workouts,data_dir
 from .windows import WindowsBridge,InputGuard,WindowsInstance
+from .hud import hud_data,POSITIONS
+from .hud_window import create_hud
 
 BG="#111719"; PANEL="#192225"; PANEL2="#212d30"; TEXT="#edf2f1"; SUB="#9caeae"; GREEN="#9ee17e"; WARN="#ffcb76"; RED="#ff9c91"
 FONT="Segoe UI" if sys.platform=="win32" else "DejaVu Sans"
@@ -43,6 +45,7 @@ class ViceCycle:
         self.root.report_callback_exception=self.callback_error
         self.tick()
         if not self.prefs.initialized:self.root.after(300,self.wizard)
+        if self.c.overlay_visible:self.root.after(500,self.restore_overlay)
 
     def setup_style(self):
         s=ttk.Style();s.theme_use("clam")
@@ -100,10 +103,10 @@ class ViceCycle:
         buttons=tk.Frame(p,bg=BG);buttons.pack(fill="x")
         self.record_btn=self.button(buttons,"Start workout",self.toggle_record,True);self.record_btn.pack(side="left",padx=(0,7))
         self.pause_btn=self.button(buttons,"Pause",self.pause_record);self.pause_btn.pack(side="left",padx=7)
-        self.button(buttons,"Overlay",self.toggle_overlay).pack(side="left",padx=7)
+        self.overlay_btn=self.button(buttons,"Show HUD",self.toggle_overlay);self.overlay_btn.pack(side="left",padx=7)
         self.button(buttons,"Game setup",lambda:self.show("Game")).pack(side="left",padx=7)
         self.button(buttons,"Emergency stop",self.emergency).pack(side="right")
-        self.ride_hint=self.label(p,f"{self.c.toggle_key}: cycling mode    {self.c.stop_key}: emergency stop",10,SUB);self.ride_hint.pack(anchor="w",pady=12)
+        self.ride_hint=self.label(p,f"{self.c.toggle_key}: cycling    {self.c.overlay_hotkey}: HUD    {self.c.stop_key}: stop",10,SUB);self.ride_hint.pack(anchor="w",pady=12)
     def build_devices(self,p):
         self.heading(p,"Devices","Spin both S314 sensors to wake them. Connect each device; its actual speed/cadence mode is detected from its measurements.")
         bar=tk.Frame(p,bg=BG);bar.pack(fill="x",pady=(0,8))
@@ -236,14 +239,16 @@ class ViceCycle:
                   ("sprint_kmh","Faster pedaling threshold (km/h)",None),("brake","Controller brake",["None","LT","RT","LB","RB","A","B","X","Y"]),
                   ("brake_deadzone","Brake trigger dead zone",None),("toggle_key","Cycling mode hotkey",None),
                   ("stop_key","Emergency stop hotkey",None),("overlay_opacity","Overlay opacity (0.25–1)",None),
-                  ("overlay_clickthrough","Overlay click-through",["False","True"]),("game_dir","Game directory (read-only check)",None)]
+                  ("overlay_clickthrough","HUD click-through (disable to move)",["False","True"]),("overlay_scale","HUD scale (0.75–2.5)",None),
+                  ("overlay_position","HUD screen position",list(POSITIONS)),("overlay_hotkey","HUD visibility hotkey",None),
+                  ("hr_max","Zone reference maximum HR (BPM)",None),("game_dir","Game directory (read-only check)",None)]
         for i,(key,label,options) in enumerate(settings):
             self.label(form,label,10,SUB).grid(row=i//2*2,column=i%2,sticky="w",padx=5,pady=(8,2))
             var=tk.StringVar(value=str(getattr(self.c,key)));self.setting_vars[key]=var
             widget=ttk.Combobox(form,textvariable=var,values=options,state="readonly") if options else ttk.Entry(form,textvariable=var)
             widget.grid(row=i//2*2+1,column=i%2,sticky="ew",padx=5,pady=(0,4))
         form.columnconfigure(0,weight=1);form.columnconfigure(1,weight=1)
-        self.label(form,"Assign Bluetooth roles on Devices. Hotkeys accept keys such as F8 or CTRL+ALT+F8; avoid conflicting runner shortcuts.",9,SUB,wraplength=680,justify="left").grid(row=(len(settings)+1)//2*2,column=0,columnspan=2,sticky="w",padx=5,pady=7)
+        self.label(form,"Assign sensors on Devices. HUD: click-through off to drag or resize from bottom-right; set your own maximum HR for zone display (200 BPM is an example reference, not a measured value). Avoid conflicting runner hotkeys.",9,SUB,wraplength=680,justify="left").grid(row=(len(settings)+1)//2*2,column=0,columnspan=2,sticky="w",padx=5,pady=7)
         canvas.bind("<MouseWheel>",lambda e:canvas.yview_scroll(int(-e.delta/120),"units"))
         canvas.bind("<Button-4>",lambda e:canvas.yview_scroll(-1,"units"))
         canvas.bind("<Button-5>",lambda e:canvas.yview_scroll(1,"units"))
@@ -253,20 +258,23 @@ class ViceCycle:
         self.button(buttons,"Save profile",self.save_profile).pack(side="left",padx=4)
         self.button(buttons,"Load profile",self.load_profile).pack(side="left",padx=4)
     def save_settings(self):
-        self.emergency()
-        if self.db.id:
-            messagebox.showwarning("Workout active","Stop the workout before changing the wheel calibration or settings.");return False
         vals={}
         try:
             for key,v in self.setting_vars.items():
                 old=getattr(self.c,key);raw=v.get()
-                if key in ("toggle_key","stop_key"):raw=raw.upper().replace(" ","")
+                if key in ("toggle_key","stop_key","overlay_hotkey"):raw=raw.upper().replace(" ","")
                 vals[key]=raw=="True" if isinstance(old,bool) else int(raw) if isinstance(old,int) else float(raw) if isinstance(old,float) else raw
-            self.c=replace(self.c,**vals).validate();self.prefs.config=self.c;self.prefs.save()
-            self.confirmed.set(False)
+            candidate=replace(self.c,**vals).validate()
+            changed_control=any(getattr(candidate,f.name)!=getattr(self.c,f.name) for f in fields(Config)
+                                if not f.name.startswith("overlay_") and f.name!="hr_max")
+            if changed_control and self.db.id:
+                messagebox.showwarning("Workout active","Stop the workout before changing sensor or cycling settings.");return False
+            if changed_control:self.emergency();self.confirmed.set(False)
+            self.c=candidate;self.prefs.config=self.c;self.prefs.save()
+            self.key_state.clear()
             self.mapping_label.config(text=self.mapping_text())
             self.path_label.config(text="Game directory: "+(self.c.game_dir+"  •  "+("Found" if Path(self.c.game_dir).is_dir() else "Not found") if self.c.game_dir else "Not configured (optional)"))
-            self.ride_hint.config(text=f"{self.c.toggle_key}: cycling mode    {self.c.stop_key}: emergency stop")
+            self.ride_hint.config(text=f"{self.c.toggle_key}: cycling    {self.c.overlay_hotkey}: HUD    {self.c.stop_key}: stop")
             self.pending_notice="Settings saved."
             if self.overlay:self.apply_overlay()
             return True
@@ -282,7 +290,8 @@ class ViceCycle:
         if name not in self.prefs.profiles:return
         c=self.prefs.parse(self.prefs.profiles[name])
         if self.db.id:return
-        self.c=replace(self.c,speed_device=c.speed_device,cadence_device=c.cadence_device,hr_device=c.hr_device)
+        self.emergency();self.confirmed.set(False)
+        self.c=replace(self.c,speed_device=c.speed_device,cadence_device=c.cadence_device,hr_device=c.hr_device,overlay_geometry=c.overlay_geometry)
         for key,var in self.setting_vars.items():var.set(str(getattr(c,key)))
         self.save_settings()
     def refresh_windows(self):
@@ -298,12 +307,14 @@ class ViceCycle:
             self.window_box.current(candidates[0][0]);self.target=candidates[0][1]
             self.game_status.config(text="Candidate: "+self.target.label())
         else:self.game_status.config(text="Select gameplay window" if self.windows else "No Windows gameplay window available")
+        if self.overlay and self.c.overlay_position!="Custom":self.apply_overlay()
     def select_window(self,_=None):
         self.emergency()
         i=self.window_box.current()
         self.target=self.windows[i] if 0<=i<len(self.windows) else None
         self.confirmed.set(False)
         self.game_status.config(text=self.target.label() if self.target else "No window selected")
+        if self.overlay and self.c.overlay_position!="Custom":self.apply_overlay()
     def connect_selected(self):
         selected=self.device_tree.selection()
         if not selected:return
@@ -427,25 +438,37 @@ class ViceCycle:
         if path:
             try:self.db.export_csv(ids[0],path);self.pending_notice="Workout exported."
             except OSError as e:messagebox.showerror("Export failed",str(e))
-    def apply_overlay(self):
-        if not self.overlay:return
-        self.overlay.attributes("-alpha",self.c.overlay_opacity)
-        self.overlay.update_idletasks()
-        self.bridge.overlay_clickthrough(self.overlay.winfo_id(),self.c.overlay_clickthrough)
-    def toggle_overlay(self):
+    def overlay_failed(self,exc):
+        # HUD failure is isolated from the independent cycling input guard.
         if self.overlay:
-            try:
-                self.c.overlay_geometry=self.overlay.geometry();self.prefs.save()
-            finally:self.overlay.destroy();self.overlay=None
-            return
-        self.overlay=tk.Toplevel(self.root);self.overlay.title("ViceCycle overlay");self.overlay.configure(bg=PANEL)
-        self.overlay.geometry(self.c.overlay_geometry);self.overlay.minsize(260,110)
-        self.overlay.attributes("-topmost",True)
-        self.overlay.protocol("WM_DELETE_WINDOW",self.toggle_overlay)
-        self.ov1=self.label(self.overlay,"— km/h",26,GREEN,True);self.ov1.pack(anchor="w",padx=12,pady=(6,0))
-        self.ov2=self.label(self.overlay,"— rpm   — bpm",12,TEXT);self.ov2.pack(anchor="w",padx=12)
-        self.ov3=self.label(self.overlay,"00:00:00   •   0.00 km",10,SUB);self.ov3.pack(anchor="w",padx=12,pady=4)
-        self.apply_overlay()
+            try:self.overlay.destroy()
+            except Exception:pass
+        self.overlay=None;self.c.overlay_visible=False
+        self.overlay_btn.config(text="Show HUD")
+        self.pending_notice=f"HUD unavailable: {exc}. Cycling controls are unchanged."
+    def overlay_changed(self,geometry,scale):
+        self.c.overlay_geometry=geometry;self.c.overlay_scale=scale;self.c.overlay_position="Custom"
+        self.setting_vars["overlay_scale"].set(str(scale))
+        self.setting_vars["overlay_position"].set("Custom")
+        # Persist on normal close or settings save, not during active input.
+    def apply_overlay(self):
+        if self.overlay:
+            try:self.overlay.apply(self.c,self.target)
+            except Exception as e:self.overlay_failed(e)
+    def restore_overlay(self):
+        if not self.closed and self.c.overlay_visible and not self.overlay:self.toggle_overlay()
+    def toggle_overlay(self):
+        try:
+            if self.overlay:
+                self.c.overlay_geometry=self.overlay.geometry()
+                self.overlay.destroy();self.overlay=None
+                self.c.overlay_visible=False;self.overlay_btn.config(text="Show HUD")
+            else:
+                self.overlay=create_hud(self.root,self.c,self.target,self.overlay_changed)
+                self.c.overlay_visible=True;self.overlay_btn.config(text="Hide HUD")
+                self.overlay.render(hud_data(self.read(time.monotonic()),self.db.summary(),self.c,
+                                              bool(self.db.id),self.db.paused,self.sim_enabled.get()))
+        except Exception as e:self.overlay_failed(e)
     def wizard(self):
         self.emergency()
         if getattr(self,"wizard_window",None) and self.wizard_window.winfo_exists():
@@ -536,10 +559,10 @@ class ViceCycle:
         testing=self.test_mode.get() or self.sim_enabled.get()
         focused=testing or self.bridge.focused(self.target)
         # An explicit test/stop hotkey is honored whether or not game has focus.
-        for key,action in [(self.c.stop_key,lambda:self.emergency("Emergency stop — re-enable cycling")),(self.c.toggle_key,self.enable)]:
+        for key,action in [(self.c.stop_key,lambda:self.emergency("Emergency stop — re-enable cycling")),(self.c.toggle_key,self.enable),(self.c.overlay_hotkey,self.toggle_overlay)]:
             held=self.bridge.key_pressed(key)
             if held and not self.key_state.get(key,False):
-                if key==self.c.stop_key or focused:action()
+                if key in (self.c.stop_key,self.c.overlay_hotkey) or focused:action()
             self.key_state[key]=held
         if self.armed_until:
             if now>self.armed_until:self.emergency("Game window was not focused in time — re-enable cycling");self.pending_notice=self.controller.reason
@@ -582,8 +605,8 @@ class ViceCycle:
         self.footer.config(text=self.pending_notice)
         if self.current=="Devices":self.refresh_devices()
         if self.overlay:
-            self.ov1.config(text=f"{fmt(scaled(r.speed),1)} {unit}/h");self.ov2.config(text=f"{fmt(r.cadence)} rpm    {fmt(r.hr)} bpm")
-            self.ov3.config(text=f'{duration(stats.get("duration",0))}  •  {stats.get("distance",0)*factor/1000:.2f} {unit}  •  {"LIVE" if r.speed is not None and r.cadence is not None else "STALE"}')
+            try:self.overlay.render(hud_data(r,stats,self.c,bool(self.db.id),self.db.paused,self.sim_enabled.get()))
+            except Exception as e:self.overlay_failed(e)
     def update_cycling_status(self,testing,now):
         c=self.controller
         if self.armed_until:
@@ -614,7 +637,13 @@ class ViceCycle:
         if self.closed:return
         self.emergency();self.closed=True
         try:
-            if self.overlay:self.c.overlay_geometry=self.overlay.geometry()
+            if self.overlay:
+                try:self.c.overlay_geometry=self.overlay.geometry()
+                except Exception:pass
+                finally:
+                    try:self.overlay.destroy()
+                    except Exception:pass
+                    self.overlay=None
             now=time.monotonic();self.db.tick(self.read(now),now,self.c.wheel_mm)
             self.prefs.save();self.db.close()
         finally:

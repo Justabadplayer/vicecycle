@@ -16,8 +16,10 @@
 | Hotkey conflict | Change the toggle and stop chords in Settings, avoiding runner shortcuts and output keys. Default Ctrl+Alt+F8 toggles; Ctrl+Alt+F12 stops. |
 | Game elevated or ignores input | Windows can reject synthetic input at higher integrity. Do not lower security settings, bypass protection or assume the runner is supported. |
 | Key seems stuck | Press the emergency stop, close ViceCycle normally, and manually press/release the mapped key. Avoid forced process termination; a crash can prevent key-up. |
-| Overlay not visible | Try borderless/windowed mode or the separate desktop dashboard on another monitor. No graphical hook is used. |
-| Cannot move overlay | Turn click-through off in Settings, save, then drag or resize by the overlay border; close/reopen on Ride if needed. |
+| HUD not visible | Click Show HUD or press Ctrl+Alt+F9. Use borderless/windowed mode and choose a corner preset on the game monitor. Exclusive fullscreen or a different topmost surface may obscure it. No graphical hook is used. |
+| Cannot move HUD | Disable HUD click-through in Settings, save, drag the surface or its bottom-right grip to resize, then turn click-through back on for riding. Corner presets and scale also work without moving the HUD manually. |
+| HUD HR zone is unavailable | Connect and start heart-rate broadcasting; the HUD displays a dash with no marker when data is missing or stale. Set the Zone reference maximum HR setting to your own reference (default 200 BPM is illustrative). |
+| HUD toggle interferes with a runner shortcut | Change HUD visibility hotkey in Settings to an unused chord. It must differ from the cycling and emergency hotkeys and pedal/sprint keys. |
 | Workout file errors | End or pause the workout, check available storage, and check `%LOCALAPPDATA%\ViceCycle\errors.log`. Previously committed samples remain in the SQLite database. No GPS, elevation or power are added. |
 | App won't launch | Extract the whole zip; keep `_internal` alongside the exe. Check the downloaded checksum and use a trusted release. Do not disable security. |
 | BLE runtime unavailable | Try demo mode to isolate app functionality. For a developer build, inspect packaged self-test diagnostics and required WinRT components. Do not manually install drivers as a first step. |

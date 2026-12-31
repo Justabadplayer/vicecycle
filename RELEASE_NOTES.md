@@ -1,12 +1,10 @@
-# ViceCycle 0.2.0-rc.2
+# ViceCycle 0.2.0-rc.3 — Cycling HUD
 
-This Windows 11 x64 portable release candidate fixes the aggressive sensor timeout behavior reported with Magene S314 sensors.
+- Compact real-time speed, cadence, heart rate, workout elapsed time and distance. No power/watt estimate.
+- Five color-coded HR zones with a current marker; set the configurable maximum-HR reference (200 BPM initial example). Missing HR displays unavailable and hides the marker.
+- Native Windows non-activating, topmost layered HUD with a configurable visibility hotkey (Ctrl+Alt+F9), adjustable scale/opacity, corner or custom placement, drag/resize grip and click-through.
+- Visibility and geometry are retained on normal close. Existing settings/workout history remain compatible; HUD-only settings can be changed during a workout.
+- Retains rc.2 silent-sensor recovery and all emergency/focus/disconnect safeguards. HUD errors are isolated from cycling control.
+- 78 automated tests passed locally. The Windows packaged test exercises the HUD, visibility hotkey, missing readings, non-activation style/focus, and the existing simulated cycling and workout workflow.
 
-- Connected sensors may stop transmitting when stationary. Stale required measurements now release both pedal and optional faster-pedal keys without disarming cycling. Fresh, valid readings automatically resume control while the selected game remains focused and braking is inactive.
-- Zero speed, insufficient cadence, stale speed/cadence, initial measurement wait, braking and normal pulse gaps have distinct output reasons.
-- Actual disconnect, explicit disconnect, source/connection changes, game focus loss, emergency stop and application close still latch cycling off.
-- Duplicate stationary notifications cannot revive an old moving speed or cadence after timeout.
-- Game tab clearly displays ENABLED / DISABLED / ARMING, test-only state, pedal duty, key state, exact reason and a context-aware toggle button.
-- 63 automated tests passed locally. The release remains gated on the Windows package and graphical smoke tests.
-
-Extract the whole Windows ZIP and run ViceCycle.exe. Existing local device settings and workout history are preserved. Actual Magene, Garmin and Darner behavior still requires validation on the target PC. This update does not change game files or install drivers.
+Download and extract the entire portable Windows ZIP, then open ViceCycle.exe. Actual GTA VI borderless rendering, controller coexistence and game performance require testing on your PC. No game files or drivers are installed.

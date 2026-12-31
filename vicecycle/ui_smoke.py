@@ -91,9 +91,58 @@ def run(screenshot_dir=None):
 
             app.show("Ride");app.record_btn.invoke();pump(2)
             assert app.db.id and app.db.summary()["duration"]>0
-            # Open and close desktop overlay with live metrics.
-            app.toggle_overlay();pump(.4);assert app.overlay and app.ov1.cget("text")!="— km/h"
-            capture("04-overlay");app.toggle_overlay();pump(.35)
+            # Exercise the visibility hotkey without changing cycling mode.
+            if app.bridge.supported:
+                root.focus_force();pump(.25)
+                foreground=app.bridge.user.GetForegroundWindow()
+            else:foreground=None
+            with patch.object(app.bridge,"key_pressed",side_effect=lambda key:key==app.c.overlay_hotkey):
+                until(lambda:app.overlay is not None)
+                pump(.3)
+                assert app.overlay is not None # held chord toggles once, not repeatedly
+            pump(.2)
+            assert app.controller.enabled and app.overlay.data.speed!="—"
+            assert app.overlay.data.cadence!="—" and app.overlay.data.heart!="—"
+            assert app.overlay.data.zone.position is not None
+            assert "REC" in app.overlay.data.status
+            if app.bridge.supported:
+                native=app.overlay
+                assert native.u.IsWindowVisible(native.hwnd)
+                assert native.foreground()!=native.hwnd
+                if foreground:assert native.foreground()==foreground
+                style=native.u.GetWindowLongPtrW(native.hwnd,-20)
+                assert style & 0x08000000 and style & 0x80000 and style & 0x8
+                assert native.u.SendMessageW(native.hwnd,0x21,0,0)==3
+                native.u.UpdateWindow(native.hwnd);assert not native.error,native.error
+            capture("04-overlay")
+            app.sim.toggle_link("sim-hr")
+            until(lambda:app.overlay.data.heart=="—")
+            assert app.overlay.data.zone.position is None and app.controller.enabled
+            capture("04b-overlay-missing-hr")
+            app.sim.toggle_link("sim-hr");until(lambda:app.overlay.data.heart!="—")
+            # HUD-only settings may change during a workout; they do not disarm.
+            app.setting_vars["overlay_scale"].set("1.25")
+            app.setting_vars["overlay_position"].set("Top right")
+            app.setting_vars["overlay_clickthrough"].set("True")
+            app.setting_vars["overlay_opacity"].set("0.92")
+            assert app.save_settings() and app.controller.enabled and app.db.id
+            pump(.4)
+            if app.bridge.supported:
+                native=app.overlay;assert native.rect()[2:]==(445,232)
+                assert native.u.GetWindowLongPtrW(native.hwnd,-20)&0x20
+                assert native.foreground()!=native.hwnd
+                native.u.UpdateWindow(native.hwnd);assert not native.error,native.error
+            capture("04c-overlay-scaled")
+            from .storage import Preferences
+            saved=Preferences(Path(temp)).config
+            assert saved.overlay_scale==1.25 and saved.overlay_position=="Top right" and saved.overlay_visible
+            with patch.object(app.bridge,"key_pressed",side_effect=lambda key:key==app.c.overlay_hotkey):
+                until(lambda:app.overlay is None)
+            pump(.35);assert app.controller.enabled
+            # Overlay errors must not interrupt cycling or the workout.
+            with patch("vicecycle.app.create_hud",side_effect=RuntimeError("test HUD failure")):
+                app.toggle_overlay()
+            assert app.controller.enabled and app.overlay is None and app.db.id
             capture("05-ride")
             app.sim_cadence.set(0)
             until(lambda: app.controller.reason.startswith("Coasting"),seconds=6)

@@ -56,8 +56,13 @@ class Config:
     stop_key: str = "CTRL+ALT+F12"
     units: str = "km"
     overlay_opacity: float = .86
-    overlay_geometry: str = "310x142+40+40"
-    overlay_clickthrough: bool = False
+    overlay_geometry: str = "356x186+40+40"
+    overlay_clickthrough: bool = True
+    overlay_scale: float = 1.0
+    overlay_position: str = "Custom"
+    overlay_hotkey: str = "CTRL+ALT+F9"
+    overlay_visible: bool = False
+    hr_max: int = 200  # configurable zone reference, not a measured max HR
     game_dir: str = ""
     window_hint: str = ""
     speed_device: str = ""
@@ -66,7 +71,7 @@ class Config:
     def validate(self):
         ranges = {"wheel_mm":(500,3500),"speed_multiplier":(.1,5),"target_full_kmh":(5,100),
                   "sprint_kmh":(5,100),"minimum_rpm":(1,100),"smoothing_seconds":(0,3),"stale_seconds":(2,15),
-                  "coast_seconds":(.5,6),"brake_deadzone":(.05,.95),"overlay_opacity":(.25,1)}
+                  "coast_seconds":(.5,6),"brake_deadzone":(.05,.95),"overlay_opacity":(.25,1),"overlay_scale":(.75,2.5),"hr_max":(100,240)}
         for name,(low,high) in ranges.items():
             v = getattr(self,name)
             if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not low <= v <= high:
@@ -76,15 +81,17 @@ class Config:
         if self.pedal_key not in KEYS or (self.sprint_key and self.sprint_key not in KEYS):
             raise ValueError("Unsupported pedal or sprint key")
         if self.pedal_key == self.sprint_key: raise ValueError("Pedal and sprint keys must differ")
-        for hotkey in (self.toggle_key,self.stop_key): parse_hotkey(hotkey)
-        if self.toggle_key==self.stop_key or any(k in (self.toggle_key,self.stop_key) for k in (self.pedal_key,self.sprint_key) if k):
-            raise ValueError("Pedal, sprint and emergency hotkeys must differ")
+        hotkeys=(self.toggle_key,self.stop_key,self.overlay_hotkey)
+        for hotkey in hotkeys: parse_hotkey(hotkey)
+        if len({parse_hotkey(h)[-1] for h in hotkeys})!=len(hotkeys):
+            raise ValueError("Cycling, emergency and overlay hotkeys must differ")
         # Avoid a hotkey triggered by one of our own synthetic keys.
-        if any(k in parse_hotkey(h) for k in (self.pedal_key,self.sprint_key) if k for h in (self.toggle_key,self.stop_key)):
-            raise ValueError("Output keys cannot be part of an emergency or toggle hotkey")
+        if any(k in parse_hotkey(h) for k in (self.pedal_key,self.sprint_key) if k for h in hotkeys):
+            raise ValueError("Output keys cannot be part of a hotkey")
         for key in ("speed_device","cadence_device","hr_device","game_dir","window_hint","overlay_geometry"):
             if not isinstance(getattr(self,key),str): raise ValueError(f"{key} must be text")
-        if not isinstance(self.overlay_clickthrough,bool): raise ValueError("Invalid overlay setting")
+        if not isinstance(self.overlay_clickthrough,bool) or not isinstance(self.overlay_visible,bool): raise ValueError("Invalid overlay setting")
+        if self.overlay_position not in ("Custom","Top left","Top right","Bottom left","Bottom right"):raise ValueError("Invalid overlay position")
         return self
 
 KEYS = {**{chr(i): i for i in range(65,91)}, **{str(i): 48+i for i in range(10)},
