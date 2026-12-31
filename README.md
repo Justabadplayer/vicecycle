@@ -42,20 +42,6 @@ Keep the included `_internal` folder alongside the executable.
 5. Set your wheel circumference in Settings.
 6. Check that your sensor readings update while pedaling.
 
-Sensors can be connected directly through ViceCycle without manually pairing them in Windows.
-
-## Game Setup
-
-1. Launch GTA VI in offline single-player mode.
-2. Find and mount a bicycle.
-3. Open the Game tab in ViceCycle.
-4. Select the active game window.
-5. Verify your pedal key binding.
-6. Disable test mode and enable cycling.
-7. Return to the game and start pedaling.
-
-For Darner users, set keyboard and mouse controls to **Darner** and input mode to **Auto**. Restart the game if required.
-
 ## Controls
 
 | Action | Input |
@@ -83,41 +69,13 @@ The overlay displays:
 - Distance
 - Elapsed workout time
 
-The HUD can be moved, resized and adjusted for opacity and scale. Click-through mode allows it to remain visible without interfering with gameplay.
-
-Borderless windowed mode is recommended.
-
-## Workout Recording
-
-Start a workout from the Ride tab to record your cycling session. Completed workouts are saved locally and can be viewed in History.
-
-Recorded statistics include:
-
-- Workout duration
-- Total distance
-- Average and maximum speed
-- Average cadence
-- Average, minimum and maximum heart rate
-
-Workouts can currently be exported as CSV files.
-
 ## Compatibility
 
 ViceCycle supports standard Bluetooth Cycling Speed and Cadence (CSC) sensors and Bluetooth heart rate monitors.
 
-The application uses external keyboard input and does not modify game files, inject code or install virtual controller drivers.
-
-Current limitations:
-
-- Speed and distance are measured from physical sensors rather than in-game telemetry.
-- ANT+ sensors are not currently supported.
-- Power meters and smart trainer control are not yet implemented.
-- FIT and Strava-compatible activity export are planned.
-- Compatibility may vary between runners.
-
 ## Development
 
-ViceCycle is currently in active development. Hardware compatibility, game integration and performance are still being tested.
+ViceCycle is currently in active development. Hardware compatibility and performance are still being tested.
 
 ### Planned Features
 
