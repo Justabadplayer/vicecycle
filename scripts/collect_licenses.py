@@ -21,7 +21,7 @@ def main():
                 # Preserve separate files even when their leaf names are identical.
                 if location.exists():location=location.with_name(f.name+"-"+str(count))
                 shutil.copyfile(source,location);files.append(str(location.relative_to(dest)));count+=1
-        index.append(f"{name} {dist.version}: "+(", ".join(files) if files else "No separate license file in wheel metadata; see THIRD_PARTY_NOTICES.md and upstream project."))
+        index.append(f"{name} {dist.version}: "+(", ".join(files) if files else "No separate license file in wheel metadata; see THIRD_PARTY_NOTICES.txt and upstream project."))
     base=Path(sys.base_prefix)
     for p in (base/"LICENSE.txt",base/"LICENSE",base/"LICENSE.md"):
         if p.is_file():shutil.copyfile(p,dest/("Python-"+p.name));count+=1

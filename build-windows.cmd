@@ -17,10 +17,8 @@ if not exist "%VPY%" (
 "%VPY%" -m unittest discover -s tests -v || exit /b 1
 "%VPY%" -m PyInstaller --noconfirm --clean --onedir --windowed --name ViceCycle --collect-all bleak --collect-submodules winrt --collect-binaries winrt --copy-metadata bleak run.py || exit /b 1
 copy /Y README.md dist\ViceCycle\README.md >nul || exit /b 1
-copy /Y TROUBLESHOOTING.md dist\ViceCycle\TROUBLESHOOTING.md >nul || exit /b 1
-copy /Y VALIDATION.md dist\ViceCycle\VALIDATION.md >nul || exit /b 1
-copy /Y THIRD_PARTY_NOTICES.md dist\ViceCycle\THIRD_PARTY_NOTICES.md >nul || exit /b 1
 "%VPY%" scripts\collect_licenses.py dist\ViceCycle\licenses || exit /b 1
+copy /Y scripts\THIRD_PARTY_NOTICES.txt dist\ViceCycle\licenses\THIRD_PARTY_NOTICES.txt >nul || exit /b 1
 if exist self-test.log del self-test.log
 start "" /wait "dist\ViceCycle\ViceCycle.exe" --self-test
 if errorlevel 1 (

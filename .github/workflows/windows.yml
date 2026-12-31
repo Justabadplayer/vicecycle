@@ -89,4 +89,4 @@ jobs:
           fi
           gh release create "$tag" release-assets/* --target "$GITHUB_SHA" --prerelease \
             --title "ViceCycle $ver — Windows portable candidate" \
-            --notes-file RELEASE_NOTES.md
+            --generate-notes
