@@ -63,6 +63,7 @@ class Config:
     overlay_hotkey: str = "CTRL+ALT+F9"
     overlay_visible: bool = False
     hr_max: int = 200  # configurable zone reference, not a measured max HR
+    route_capture: bool = False  # opt-in local position stream
     game_dir: str = ""
     window_hint: str = ""
     speed_device: str = ""
@@ -91,6 +92,7 @@ class Config:
         for key in ("speed_device","cadence_device","hr_device","game_dir","window_hint","overlay_geometry"):
             if not isinstance(getattr(self,key),str): raise ValueError(f"{key} must be text")
         if not isinstance(self.overlay_clickthrough,bool) or not isinstance(self.overlay_visible,bool): raise ValueError("Invalid overlay setting")
+        if not isinstance(self.route_capture,bool):raise ValueError("Invalid route capture setting")
         if self.overlay_position not in ("Custom","Top left","Top right","Bottom left","Bottom right"):raise ValueError("Invalid overlay position")
         return self
 

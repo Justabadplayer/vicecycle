@@ -11,6 +11,9 @@ from .storage import Preferences,Workouts,data_dir
 from .windows import WindowsBridge,InputGuard,WindowsInstance
 from .hud import hud_data,POSITIONS
 from .hud_window import create_hud
+from .telemetry import TelemetryReceiver
+from .workout_view import draw_route,draw_graph,draw_zones
+from .fit_export import has_virtual_route
 
 BG="#111719"; PANEL="#192225"; PANEL2="#212d30"; TEXT="#edf2f1"; SUB="#9caeae"; GREEN="#9ee17e"; WARN="#ffcb76"; RED="#ff9c91"
 FONT="Segoe UI" if sys.platform=="win32" else "DejaVu Sans"
@@ -24,6 +27,9 @@ class ViceCycle:
         self.root=root;root.title("ViceCycle"); root.geometry("1100x735");root.minsize(940,690);root.configure(bg=BG)
         self.base=data_dir();self.prefs=Preferences(self.base);self.c=self.prefs.config
         self.db=Workouts(self.base/"workouts.sqlite3")
+        self.telemetry=TelemetryReceiver();self.last_route_refresh=0.;self.position=None
+        self.route_enabled=tk.BooleanVar(value=self.c.route_capture)
+        if self.route_enabled.get():self.telemetry.open()
         self.hub=SensorHub();self.simhub=SensorHub()
         self.events=queue.Queue();self.worker=BluetoothWorker(self.events,self.prefs.devices)
         self.sim=SimulatedSensors(self.events)
@@ -38,7 +44,7 @@ class ViceCycle:
         self.test_mode=tk.BooleanVar(value=False);self.confirmed=tk.BooleanVar(value=False);self.allow_unmonitored_brake=tk.BooleanVar(value=False);self.had_xinput=False
         self.values={};self.setup_style();self.build_shell()
         self.pages={}
-        for name,fn in [("Ride",self.build_ride),("Devices",self.build_devices),("Game",self.build_game),("History",self.build_history),("Settings",self.build_settings)]:
+        for name,fn in [("Ride",self.build_ride),("Devices",self.build_devices),("Game",self.build_game),("Route",self.build_route),("History",self.build_history),("Settings",self.build_settings)]:
             frame=tk.Frame(self.main,bg=BG);self.pages[name]=frame;fn(frame)
         self.show("Ride");self.refresh_devices();self.refresh_windows();self.refresh_history()
         self.root.protocol("WM_DELETE_WINDOW",self.close)
@@ -71,7 +77,7 @@ class ViceCycle:
         self.label(side,"VICECYCLE",17,GREEN,True).pack(anchor="w",padx=17,pady=(24,5))
         self.label(side,"INDOOR RIDING",9,SUB).pack(anchor="w",padx=19,pady=(0,22))
         self.nav={}
-        for name in ["Ride","Devices","Game","History","Settings"]:
+        for name in ["Ride","Devices","Game","Route","History","Settings"]:
             b=tk.Button(side,text=name,anchor="w",font=(FONT,12),relief="flat",bd=0,highlightthickness=0,fg=TEXT,bg=PANEL,activebackground=PANEL2,activeforeground=TEXT,padx=20,pady=10,command=lambda n=name:self.show(n));b.pack(fill="x",padx=8,pady=2);self.nav[name]=b
         self.button(side,"Setup guide",self.wizard).pack(side="bottom",padx=10,pady=15,fill="x")
         body=tk.Frame(self.root,bg=BG);body.pack(side="left",fill="both",expand=True)
@@ -83,6 +89,7 @@ class ViceCycle:
         self.pages[name].pack(fill="both",expand=True);self.current=name
         if name=="History":self.refresh_history()
         if name=="Devices":self.refresh_devices()
+        if name=="Route":self.refresh_route()
     def heading(self,p,title,sub=None):
         self.label(p,title,24,TEXT,True).pack(anchor="w",pady=(0,5))
         if sub:self.label(p,sub,10,SUB,wraplength=760,justify="left").pack(anchor="w",pady=(0,17))
@@ -97,7 +104,7 @@ class ViceCycle:
         self.mode_label=self.label(p,"Cycling disabled",12,WARN,True);self.mode_label.pack(anchor="w",pady=(0,7))
         metrics=tk.Frame(p,bg=BG);metrics.pack(fill="x")
         for i in range(3):metrics.columnconfigure(i,weight=1,uniform="met")
-        for i,(name,unit) in enumerate([("Speed","km/h"),("Cadence","rpm"),("Heart rate","bpm"),("Distance","km"),("Elapsed","hh:mm:ss"),("Avg speed","km/h"),("Avg cadence","rpm"),("Max speed","km/h"),("Avg heart rate","bpm")]):
+        for i,(name,unit) in enumerate([("Speed","km/h"),("Cadence","rpm"),("Heart rate","bpm"),("Distance","km"),("Timer","hh:mm:ss"),("Avg speed","km/h"),("Avg cadence","rpm"),("Max speed","km/h"),("Avg heart rate","bpm")]):
             self.metric(metrics,name,unit,i//3,i%3,i<3)
         self.connections=self.label(p,"No sensors connected",10,SUB,wraplength=800,justify="left");self.connections.pack(anchor="w",pady=13)
         buttons=tk.Frame(p,bg=BG);buttons.pack(fill="x")
@@ -106,7 +113,9 @@ class ViceCycle:
         self.overlay_btn=self.button(buttons,"Show HUD",self.toggle_overlay);self.overlay_btn.pack(side="left",padx=7)
         self.button(buttons,"Game setup",lambda:self.show("Game")).pack(side="left",padx=7)
         self.button(buttons,"Emergency stop",self.emergency).pack(side="right")
-        self.ride_hint=self.label(p,f"{self.c.toggle_key}: cycling    {self.c.overlay_hotkey}: HUD    {self.c.stop_key}: stop",10,SUB);self.ride_hint.pack(anchor="w",pady=12)
+        self.ride_hint=self.label(p,f"{self.c.toggle_key}: cycling    {self.c.overlay_hotkey}: HUD    {self.c.stop_key}: stop",10,SUB);self.ride_hint.pack(anchor="w",pady=(8,3))
+        self.ride_route=self.label(p,"",9,SUB,wraplength=650,justify="left");self.ride_route.pack(anchor="w")
+        self.ride_time=self.label(p,"",9,SUB);self.ride_time.pack(anchor="w")
     def build_devices(self,p):
         self.heading(p,"Devices","Spin both S314 sensors to wake them. Connect each device; its actual speed/cadence mode is detected from its measurements.")
         bar=tk.Frame(p,bg=BG);bar.pack(fill="x",pady=(0,8))
@@ -212,15 +221,53 @@ class ViceCycle:
         self.path_label=self.label(p,"Game directory: "+(self.c.game_dir or "Not configured (optional)"),9,SUB,wraplength=760,justify="left");self.path_label.pack(anchor="w",pady=5)
     def mapping_text(self):
         return f"Pedal: {self.c.pedal_key}  •  Faster pedal: {self.c.sprint_key or 'disabled'}  •  Brake: {self.c.brake}"
+    def build_route(self,p):
+        self.heading(p,"Virtual route","Experimental player-position telemetry · offline single-player only")
+        row=tk.Frame(p,bg=BG);row.pack(fill="x",pady=(0,10))
+        ttk.Checkbutton(row,text="Capture game position",variable=self.route_enabled,command=self.toggle_route).pack(side="left")
+        self.route_status=self.label(p,"",10,SUB,wraplength=740,justify="left");self.route_status.pack(anchor="w",pady=(0,8))
+        self.route_totals=self.label(p,"",13,GREEN,True);self.route_totals.pack(anchor="w",pady=(0,8))
+        self.route_canvas=tk.Canvas(p,bg=PANEL,highlightthickness=0,height=300)
+        self.route_canvas.pack(fill="both",expand=True)
+        self.route_canvas.bind("<Configure>",lambda _:self.refresh_route())
+        self.label(p,"Game X/Y only. Pause before leaving the bicycle. See README for SDK setup.",9,SUB,wraplength=650,justify="left",anchor="w").pack(fill="x",pady=10)
+    def toggle_route(self):
+        if self.route_enabled.get():
+            if not self.telemetry.open():
+                self.pending_notice="Cannot open local route receiver: "+self.telemetry.error
+                self.route_enabled.set(False)
+        else:self.telemetry.close()
+        self.c=replace(self.c,route_capture=self.route_enabled.get());self.prefs.config=self.c
+        try:self.prefs.save()
+        except OSError as e:self.pending_notice=f"Route setting not saved: {e}"
+        self.refresh_route()
+    def route_status_text(self):
+        if not self.route_enabled.get():return "Route capture off"
+        if self.sim_enabled.get() or self.test_mode.get():return "Route capture unavailable in test mode"
+        if self.telemetry.error:return "Receiver unavailable: "+self.telemetry.error
+        if not self.target:return "Select your gameplay window in Game"
+        if not self.confirmed.get():return "Confirm offline bicycle and pedal mapping in Game"
+        if self.position is None:return "Waiting for live SDK position in focused game"
+        return "Receiving player position · bicycle occupancy not detected"
+    def refresh_route(self):
+        if not hasattr(self,"route_canvas"):return
+        self.route_status.config(text=self.route_status_text())
+        s=self.db.summary()
+        factor=.621371 if self.c.units=="mi" else 1
+        def dist(v):return "—" if v is None else f"{v*factor/1000:.2f} {self.c.units}"
+        self.route_totals.config(text=f"Virtual distance  {dist(s.get('virtual_distance'))}     Gain  {fmt(s.get('elevation_gain'))} m")
+        draw_route(self.route_canvas,self.db.route_points())
     def build_history(self,p):
         self.heading(p,"Workout history","Sessions and timestamped measurements stay on this computer.")
         bar=tk.Frame(p,bg=BG);bar.pack(fill="x",pady=(0,10))
         self.button(bar,"Refresh",self.refresh_history).pack(side="left",padx=(0,8))
-        self.button(bar,"Export CSV",self.export,True).pack(side="left",padx=4)
+        self.button(bar,"View workout",self.open_history,True).pack(side="left",padx=4)
+        self.button(bar,"Export CSV",self.export).pack(side="left",padx=4)
+        self.button(bar,"Export for Strava",self.export_selected_fit).pack(side="left",padx=4)
         self.history_tree=ttk.Treeview(p,columns=("date","duration","distance","speed","type"),show="headings",height=12,selectmode="browse")
         for col,title,w in [("date","STARTED (LOCAL)",170),("duration","TIME",95),("distance","DISTANCE",100),("speed","AVG SPEED",100),("type","TYPE",95)]:
             self.history_tree.heading(col,text=title);self.history_tree.column(col,width=w)
-        self.history_tree.pack(fill="both",expand=True);self.history_tree.bind("<<TreeviewSelect>>",self.history_detail)
+        self.history_tree.pack(fill="both",expand=True);self.history_tree.bind("<<TreeviewSelect>>",self.history_detail);self.history_tree.bind("<Double-1>",lambda _:self.open_history())
         self.detail=self.label(p,"Select a session for statistics.",11,SUB,wraplength=760,justify="left");self.detail.pack(anchor="w",pady=13)
     def build_settings(self,p):
         self.heading(p,"Settings","Tune the sensor-to-input response. Changes take effect after saving.")
@@ -265,6 +312,8 @@ class ViceCycle:
                 if key in ("toggle_key","stop_key","overlay_hotkey"):raw=raw.upper().replace(" ","")
                 vals[key]=raw=="True" if isinstance(old,bool) else int(raw) if isinstance(old,int) else float(raw) if isinstance(old,float) else raw
             candidate=replace(self.c,**vals).validate()
+            if self.db.id and candidate.hr_max!=self.c.hr_max:
+                messagebox.showwarning("Workout active","End the workout before changing the heart rate zone reference.");return False
             changed_control=any(getattr(candidate,f.name)!=getattr(self.c,f.name) for f in fields(Config)
                                 if not f.name.startswith("overlay_") and f.name!="hr_max")
             if changed_control and self.db.id:
@@ -410,26 +459,106 @@ class ViceCycle:
     def toggle_record(self):
         now=time.monotonic()
         if self.db.id:
-            self.db.tick(self.read(now),now,self.c.wheel_mm);self.db.stop();self.refresh_history()
+            self.db.tick(self.read(now),now,self.c.wheel_mm,self.position);session=self.db.stop();self.refresh_history();self.open_summary(session)
         else:
-            self.db.start(self.sim_enabled.get());self.db.tick(self.read(now),now,self.c.wheel_mm)
+            self.db.start(self.sim_enabled.get() or self.test_mode.get(),self.c.hr_max);self.db.tick(self.read(now),now,self.c.wheel_mm,self.position)
     def pause_record(self):
         if not self.db.id:return
         now=time.monotonic()
         if self.db.paused:
-            self.db.resume();self.db.tick(self.read(now),now,self.c.wheel_mm)
+            self.db.resume();self.db.tick(self.read(now),now,self.c.wheel_mm,self.position)
         else:
-            self.db.tick(self.read(now),now,self.c.wheel_mm);self.db.pause()
+            self.db.tick(self.read(now),now,self.c.wheel_mm,self.position);self.db.pause(now)
     def refresh_history(self):
         if not hasattr(self,"history_tree"):return
         for item in self.history_tree.get_children():self.history_tree.delete(item)
         for s in self.db.history():
             date=datetime.fromisoformat(s["started"]).astimezone().strftime("%Y-%m-%d %H:%M")
-            self.history_tree.insert("","end",iid=s["id"],values=(date,duration(s["duration"]),f'{s["distance"]/1000:.2f} km',fmt(s["avg_speed"],1),"Demo" if s["simulated"] else "Ride"))
+            self.history_tree.insert("","end",iid=s["id"],values=(date,duration(s["duration"]),f'{s["distance"]/1000:.2f} km',fmt(s["avg_speed"],1),"Active" if not s["ended"] else "Demo" if s["simulated"] else "Recovered" if s["recovered"] else "Virtual" if s["virtual_distance"] is not None else "Ride"))
     def history_detail(self,_=None):
         ids=self.history_tree.selection()
         if not ids:return
         s=self.db.summary(ids[0]);self.detail.config(text=f'Max speed: {fmt(s["max_speed"],1)} km/h  •  Avg cadence: {fmt(s["avg_cadence"])} rpm  •  HR avg / max / min: {fmt(s["avg_hr"])} / {fmt(s["max_hr"])} / {fmt(s["min_hr"])} bpm')
+    def open_history(self):
+        ids=self.history_tree.selection()
+        if ids and ids[0]!=self.db.id:self.open_summary(ids[0])
+    def export_selected_fit(self):
+        ids=self.history_tree.selection()
+        if ids:self.export_fit(ids[0])
+    def export_fit(self,session):
+        s=self.db.summary(session)
+        if not s or not s["ended"]:
+            messagebox.showinfo("Workout active","End the workout before exporting.");return
+        if s["simulated"]:
+            messagebox.showinfo("Demo workout","Demo data isn't a real workout. You can export CSV for testing.");return
+        virtual=False
+        if has_virtual_route(self.db.samples(session)):
+            choice=messagebox.askyesnocancel("Export for Strava",
+                "Include the experimental virtual route?\n\nYes: game-derived route, distance, speed and elevation. Not outdoor GPS. Strava may not classify ViceCycle as Virtual Ride; keep the upload private if it does not.\n\nNo: sensor-only indoor cycling FIT (no GPS).")
+            if choice is None:return
+            virtual=choice
+        self.emergency()
+        suffix="virtual" if virtual else "indoor"
+        path=filedialog.asksaveasfilename(defaultextension=".fit",initialfile=f"ViceCycle-{s['started'][:10]}-{suffix}.fit",filetypes=[("FIT activity","*.fit")])
+        if path:
+            try:
+                self.db.export_fit(session,path,virtual)
+                self.pending_notice="FIT saved. Upload the file in Strava → Upload Activity."
+                messagebox.showinfo("FIT saved","Upload the file manually at strava.com/upload/select. Do not upload as outdoor GPS.")
+            except (OSError,ValueError,OverflowError,sqlite3.Error) as e:messagebox.showerror("Export failed",str(e))
+    def open_summary(self,session):
+        s=self.db.summary(session)
+        if not s or not s["ended"]:return
+        samples=self.db.samples(session)
+        existing=getattr(self,"summary_window",None)
+        if existing and existing.winfo_exists():existing.destroy()
+        window=tk.Toplevel(self.root);self.summary_window=window;window.title("ViceCycle · Workout summary")
+        window.geometry("1000x740");window.minsize(850,650);window.configure(bg=BG)
+        container=tk.Frame(window,bg=BG,padx=18,pady=13);container.pack(fill="both",expand=True)
+        date=datetime.fromisoformat(s["started"]).astimezone().strftime("%d %b %Y · %H:%M")
+        top=tk.Frame(container,bg=BG);top.pack(fill="x")
+        self.label(top,"Workout summary",22,TEXT,True).pack(side="left")
+        self.button(top,"Export for Strava",lambda:self.export_fit(session),True).pack(side="right")
+        kind="Demo" if s["simulated"] else "Recovered" if s["recovered"] else "Indoor cycling"
+        self.label(container,date+"   ·   "+kind,10,SUB).pack(anchor="w",pady=(0,8))
+        factor=.621371 if self.c.units=="mi" else 1;unit=self.c.units
+        def dist(v):return "—" if v is None else f"{v*factor/1000:.2f} {unit}"
+        def pair(a,b,factor=1,d=0):return f"{fmt(a*factor if a is not None else None,d)} / {fmt(b*factor if b is not None else None,d)}"
+        metrics=tk.Frame(container,bg=BG);metrics.pack(fill="x")
+        for col in range(4):metrics.columnconfigure(col,weight=1,uniform="sum")
+        items=[("SENSOR DISTANCE",dist(s["distance"])),("ELAPSED",duration(s["elapsed_total"])),
+               ("TIMER",duration(s["duration"])),("MOVING (SENSOR)",duration(s["moving_time"]) if s["moving_time"] is not None and s["speed_time"] else "—"),
+               (f"SPEED AVG/MAX ({unit}/h)",pair(s["avg_speed"],s["max_speed"],factor,1)),
+               ("CADENCE AVG/MAX (rpm)",pair(s["avg_cadence"],s["max_cadence"])),
+               ("HEART AVG/MAX (bpm)",pair(s["avg_hr"],s["max_hr"])),
+               ("VIRTUAL DISTANCE / GAIN",f"{dist(s['virtual_distance'])} / {fmt(s['elevation_gain'])} m")]
+        for i,(title,value) in enumerate(items):
+            cell=tk.Frame(metrics,bg=PANEL,padx=9,pady=7);cell.grid(row=i//4,column=i%4,sticky="nsew",padx=3,pady=3)
+            self.label(cell,title,8,SUB,True).pack(anchor="w")
+            self.label(cell,value,16,TEXT,True).pack(anchor="w")
+        body=tk.Frame(container,bg=BG);body.pack(fill="both",expand=True,pady=(8,0))
+        body.columnconfigure(0,weight=2,uniform="body");body.columnconfigure(1,weight=3,uniform="body")
+        body.rowconfigure(0,weight=1)
+        left=tk.Frame(body,bg=PANEL);left.grid(row=0,column=0,sticky="nsew",padx=(3,5))
+        self.label(left,"Virtual route",13,TEXT,True).pack(anchor="w",padx=9,pady=(7,0))
+        self.label(left,"Player path · not outdoor GPS",9,SUB).pack(anchor="w",padx=9)
+        route=tk.Canvas(left,bg=PANEL,highlightthickness=0,height=230,width=280);route.pack(fill="both",expand=True,padx=6,pady=6)
+        points=[(r["game_x"],r["game_y"],r["route_segment"]) for r in samples if r.get("game_x") is not None]
+        route.bind("<Configure>",lambda _:draw_route(route,points))
+        self.label(left,f"Player speed avg/max: {pair(s['avg_game_speed'],s['max_game_speed'],factor,1)} {unit}/h",9,SUB).pack(anchor="w",padx=9)
+        self.label(left,"Virtual moving time: "+(duration(s["virtual_moving"]) if s["virtual_moving"] is not None else "—"),9,SUB).pack(anchor="w",padx=9)
+        self.label(left,"Heart rate zones"+(f" · max HR {s['hr_max']}" if s["hr_max"] else ""),10,TEXT,True).pack(anchor="w",padx=9,pady=(7,0))
+        zone=tk.Canvas(left,bg=PANEL,height=62,highlightthickness=0);zone.pack(fill="x",padx=5,pady=3)
+        zone.bind("<Configure>",lambda _:draw_zones(zone,s["zones"]))
+        graphs=tk.Frame(body,bg=BG);graphs.grid(row=0,column=1,sticky="nsew",padx=(0,3))
+        for i,(title,key,color,units,fac) in enumerate([("Sensor speed · "+unit+"/h","speed_kmh",GREEN,unit+"/h",factor),("Cadence · RPM","cadence_rpm","#79c9ed","rpm",1),("Heart rate · BPM","heart_bpm","#ff9c91","bpm",1),("Virtual elevation · m","game_z","#c9b0ed","m",1)]):
+            graphs.rowconfigure(i,weight=1,uniform="chart");graphs.columnconfigure(0,weight=1)
+            panel=tk.Frame(graphs,bg=PANEL);panel.grid(row=i,column=0,sticky="nsew",pady=(0,4))
+            self.label(panel,title,10,TEXT,True).pack(anchor="w",padx=8,pady=(3,0))
+            canvas=tk.Canvas(panel,bg=PANEL,highlightthickness=0,height=60,width=260);canvas.pack(fill="both",expand=True)
+            canvas.bind("<Configure>",lambda _,c=canvas,k=key,col=color,u=units,f=fac:draw_graph(c,samples,k,col,u,f))
+        window.update_idletasks()
+        return window
     def export(self):
         ids=self.history_tree.selection()
         if not ids:return
@@ -579,7 +708,12 @@ class ViceCycle:
             self.had_xinput=pad
         self.controller.tick(r,self.c,now,focused,brake)
         if not self.controller.enabled and self.guard.armed:self.guard.disarm()
-        try:self.db.tick(r,now,self.c.wheel_mm)
+        # Read-only position is never used by CyclingController or InputGuard.
+        self.position=None
+        if self.route_enabled.get():
+            pid=self.target.pid if self.target and not testing and focused and self.confirmed.get() else None
+            self.position=self.telemetry.poll(pid,now)
+        try:self.db.tick(r,now,self.c.wheel_mm,self.position)
         except (sqlite3.Error,OSError) as e:
             self.db.paused=True;self.emergency("Storage write failed — cycling disabled");self.pending_notice=f"Recording paused: storage write failed ({e}). Previously committed data is retained."
         if now-self.last_refresh<.2:return
@@ -590,7 +724,7 @@ class ViceCycle:
             self.values[name][0].config(text=text)
             if unit:self.values[name][1].config(text=unit)
         update("Speed",fmt(scaled(r.speed),1),unit+"/h");update("Cadence",fmt(r.cadence));update("Heart rate",fmt(r.hr))
-        update("Distance",f'{stats.get("distance",0)*factor/1000:.2f}',unit);update("Elapsed",duration(stats.get("duration",0)))
+        update("Distance",f'{stats.get("distance",0)*factor/1000:.2f}',unit);update("Timer",duration(stats.get("duration",0)))
         update("Avg speed",fmt(scaled(stats.get("avg_speed")),1),unit+"/h")
         update("Avg cadence",fmt(stats.get("avg_cadence")));update("Max speed",fmt(scaled(stats.get("max_speed")),1),unit+"/h")
         update("Avg heart rate",fmt(stats.get("avg_hr")))
@@ -598,6 +732,10 @@ class ViceCycle:
         for label,id,value in [("Speed",r.speed_source,r.speed),("Cadence",r.cadence_source,r.cadence),("HR","",r.hr)]:
             desc.append(f"{label}: "+("Live" if value is not None else "Waiting / stale"))
         self.connections.config(text="    •    ".join(desc))
+        self.ride_time.config(text="Elapsed "+duration(stats.get("elapsed_total"))+"   ·   Moving "+(duration(stats.get("moving_time")) if stats.get("speed_time") else "—"))
+        self.ride_route.config(text=self.route_status_text()+(f" · virtual {stats['virtual_distance']*factor/1000:.2f} {unit}" if stats.get("virtual_distance") is not None else ""))
+        if self.current=="Route" and now-self.last_route_refresh>=1.5:
+            self.last_route_refresh=now;self.refresh_route()
         self.update_cycling_status(testing,now)
         self.record_btn.config(text="End workout" if self.db.id else "Start workout")
         self.pause_btn.config(text="Resume" if self.db.paused else "Pause",state="normal" if self.db.id else "disabled")
@@ -644,10 +782,10 @@ class ViceCycle:
                     try:self.overlay.destroy()
                     except Exception:pass
                     self.overlay=None
-            now=time.monotonic();self.db.tick(self.read(now),now,self.c.wheel_mm)
+            now=time.monotonic();self.db.tick(self.read(now),now,self.c.wheel_mm,None)
             self.prefs.save();self.db.close()
         finally:
-            self.guard.close();self.worker.close();self.root.destroy()
+            self.telemetry.close();self.guard.close();self.worker.close();self.root.destroy()
 
 def main():
     root=tk.Tk();instance=WindowsInstance()

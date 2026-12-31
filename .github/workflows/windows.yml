@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install independent FIT validator
+        run: python -m pip install -r requirements-test.txt
       - name: Platform-independent unit tests
         run: python -m unittest discover -s tests -v
   build:
@@ -33,6 +35,17 @@ jobs:
       - name: Build and exercise the packaged Tk application
         shell: cmd
         run: build-windows.cmd
+      - name: Build optional read-only telemetry adapter
+        shell: pwsh
+        run: |
+          cmake -S native -B build/telemetry -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/telemetry --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist/ViceCycle/optional-telemetry | Out-Null
+          Copy-Item build/telemetry/Release/ViceCycleTelemetry.dll dist/ViceCycle/optional-telemetry/
+          Copy-Item native/README.md dist/ViceCycle/optional-telemetry/README.md
+          Copy-Item native/third_party/LICENSE dist/ViceCycle/optional-telemetry/SDK-LICENSE.txt
       - name: Build portable zip and SHA-256 checksum
         shell: pwsh
         run: |

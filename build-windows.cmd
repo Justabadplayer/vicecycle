@@ -12,7 +12,7 @@ if not exist "%VPY%" (
   )
 )
 "%VPY%" -c "import sys,struct,tkinter;assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8" || exit /b 1
-"%VPY%" -m pip install --only-binary=:all: -r requirements-build.txt || exit /b 1
+"%VPY%" -m pip install --only-binary=:all: -r requirements-build.txt -r requirements-test.txt || exit /b 1
 "%VPY%" -m pip check || exit /b 1
 "%VPY%" -m unittest discover -s tests -v || exit /b 1
 "%VPY%" -m PyInstaller --noconfirm --clean --onedir --windowed --name ViceCycle --collect-all bleak --collect-submodules winrt --collect-binaries winrt --copy-metadata bleak run.py || exit /b 1

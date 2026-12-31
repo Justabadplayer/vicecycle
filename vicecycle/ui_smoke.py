@@ -168,7 +168,10 @@ def run(screenshot_dir=None):
             app.show("Ride");app.pause_btn.invoke();assert app.db.paused
             old=app.db.summary()["duration"];pump(1.2);assert app.db.summary()["duration"]==old
             app.pause_btn.invoke();pump(1.2)
-            session=app.db.id;app.record_btn.invoke()
+            session=app.db.id;app.record_btn.invoke();pump(.4)
+            assert app.summary_window.winfo_exists()
+            capture("06-summary-demo")
+            app.summary_window.destroy()
             app.show("History");app.history_tree.selection_set(session);app.history_detail()
             target=Path(temp)/"demo.csv"
             with patch("vicecycle.app.filedialog.asksaveasfilename",return_value=str(target)):app.export()
@@ -183,6 +186,39 @@ def run(screenshot_dir=None):
             root.geometry("940x690");app.show("Devices");pump(.4);capture("08-small-window")
             # Exit simulation and ensure the real output path never armed.
             app.sim_enabled.set(False);app.switch_sim();assert not app.test_mode.get() and not app.guard.armed
+            # Exercise optional route display with local synthetic fixtures only.
+            # The demo session above must never have acquired virtual coordinates.
+            assert app.db.summary(session)["virtual_distance"] is None
+            from .core import Reading
+            from .telemetry import Position
+            from .windows import Window
+            app.target=Window(0,123,"Synthetic test window","fixture")
+            app.confirmed.set(True)
+            app.route_enabled.set(True)
+            start=time.monotonic()
+            def fixture_position(pid,now):
+                if not pid:return None
+                t=now-start
+                return Position(pid,int(t*1000),t*5,t*2,t*.8,now)
+            with patch.object(app.bridge,"focused",return_value=True),patch.object(app.telemetry,"poll",side_effect=fixture_position),patch.object(app,"read",return_value=Reading(18,80,145,1,"fixture")):
+                app.show("Ride");app.toggle_record();app.show("Route");pump(3.3)
+                assert app.db.summary()["virtual_distance"]>0
+                assert "Receiving player position" in app.route_status.cget("text")
+                assert len(app.route_canvas.find_all())>5
+                capture("09-live-route")
+                session=app.db.id;app.toggle_record();pump(.3)
+                assert app.summary_window.winfo_exists()
+                assert app.db.summary(session)["virtual_distance"]>0
+                capture("10-virtual-summary")
+                target=Path(temp)/"fixture-virtual.fit"
+                with patch("vicecycle.app.messagebox.askyesnocancel",return_value=True),patch("vicecycle.app.messagebox.showinfo"),patch("vicecycle.app.filedialog.asksaveasfilename",return_value=str(target)):
+                    button(app.summary_window,"Export for Strava").invoke()
+                assert target.read_bytes()[8:12]==b".FIT"
+                app.summary_window.destroy()
+            app.route_enabled.set(False);app.target=None
+            app.show("History");app.history_tree.selection_set(session);app.open_history();pump(.2)
+            assert app.summary_window.winfo_exists();app.summary_window.destroy()
+            assert not app.guard.armed
             assert not errors,errors
             app.close();assert app.closed
         finally:
