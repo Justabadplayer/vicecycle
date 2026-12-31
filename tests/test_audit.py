@@ -86,6 +86,93 @@ class CyclingAudit(unittest.TestCase):
         for c in (Config(pedal_key="CTRL"),Config(sprint_key="W"),Config(toggle_key="CTRL+W"),Config(stop_key="CTRL+CTRL+F8")):
             with self.assertRaises(ValueError):c.validate()
 
+class CoastingRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.h=SensorHub()
+        self.h.status("s","Magene S314","Connected")
+        self.h.status("c","Magene S314","Connected")
+        self.cfg=Config(wheel_mm=2000,speed_device="s",cadence_device="c",
+                        smoothing_seconds=0,target_full_kmh=10,stale_seconds=4,coast_seconds=2)
+        self.events=[]
+        self.controller=CyclingController(lambda k:self.events.append(("pedal",k)),
+                                         lambda k:self.events.append(("sprint",k)))
+        self.cfg.sprint_key="SPACE";self.cfg.sprint_kmh=10
+        self.controller.start()
+        self.ingest(0,10,10,0);self.ingest(1,12,11,1024)
+        self.tick(1)
+        self.assertTrue(self.controller.held);self.assertTrue(self.controller.sprint_held)
+    def ingest(self,now,w,c,t):
+        self.h.get("s").receive(CSC,wheel(w,t),now)
+        self.h.get("c").receive(CSC,crank(c,t),now)
+    def tick(self,now,focus=True,brake=False):
+        r=self.h.reading(self.cfg,now)
+        self.controller.tick(r,self.cfg,now,focus,brake)
+        return r
+    def test_both_s314_silent_keep_armed_then_resume(self):
+        r=self.tick(6)
+        self.assertIsNone(r.speed);self.assertIsNone(r.cadence)
+        self.assertEqual(r.speed_source,"s");self.assertEqual(r.cadence_source,"c")
+        self.assertIn("stale",r.speed_state)
+        self.assertFalse(self.controller.held);self.assertFalse(self.controller.sprint_held)
+        self.assertEqual(self.controller.duty,0);self.assertTrue(self.controller.enabled)
+        self.assertIn("Speed: stale",self.controller.reason);self.assertIn("Cadence: stale",self.controller.reason)
+        self.ingest(7,24,17,7168);self.tick(7)
+        self.assertTrue(self.controller.enabled);self.assertTrue(self.controller.held)
+        self.assertEqual(self.events,[("pedal",True),("sprint",True),("sprint",False),("pedal",False),("pedal",True),("sprint",True)])
+    def test_cadence_only_silent_and_braked_when_resumes(self):
+        self.h.get("s").receive(CSC,wheel(24,7168),7)
+        self.tick(7)
+        self.assertTrue(self.controller.enabled);self.assertIn("Cadence: stale",self.controller.reason)
+        self.assertNotIn("Speed: stale",self.controller.reason);self.assertFalse(self.controller.held)
+        self.h.get("c").receive(CSC,crank(17,7168),7)
+        self.tick(7.1,brake=True);self.assertEqual(self.controller.reason,"Braking")
+        self.assertFalse(self.controller.held)
+        self.tick(7.2);self.assertTrue(self.controller.held)
+    def test_long_silence_rebaseline_before_resuming(self):
+        self.tick(40);self.assertTrue(self.controller.enabled)
+        self.ingest(41,50,35,42000);self.tick(41)
+        self.assertFalse(self.controller.held);self.assertTrue(self.controller.enabled)
+        self.ingest(42,52,36,43024);self.tick(42)
+        self.assertFalse(self.controller.held)
+        self.ingest(43,54,37,44048);self.tick(43)
+        self.assertTrue(self.controller.held)
+    def test_actual_disconnect_while_stale_latches_off(self):
+        self.tick(6);self.assertTrue(self.controller.enabled)
+        self.h.status("c","Magene S314","Disconnected");self.tick(6.1)
+        self.assertFalse(self.controller.enabled)
+        self.h.status("c","Magene S314","Connected")
+        self.ingest(7,24,17,7168);self.ingest(8,26,18,8192);self.tick(8)
+        self.assertFalse(self.controller.held);self.assertFalse(self.controller.enabled)
+    def test_connection_epoch_change_while_waiting_for_new_data(self):
+        self.tick(6)
+        self.h.status("c","Magene S314","Disconnected")
+        self.h.status("c","Magene S314","Connected")
+        self.h.get("c").receive(CSC,crank(1,0),7)
+        self.tick(7)
+        self.assertFalse(self.controller.enabled)
+        self.assertIn("connection changed",self.controller.reason)
+    def test_focus_loss_while_stale_latches_off(self):
+        self.tick(6);self.tick(6.1,focus=False)
+        self.assertFalse(self.controller.enabled)
+        self.ingest(7,24,17,7168);self.tick(7)
+        self.assertFalse(self.controller.held)
+    def test_emergency_stop_while_stale_prevents_resume(self):
+        self.tick(6);self.controller.stop("Emergency stop")
+        self.ingest(7,24,17,7168);self.tick(7)
+        self.assertFalse(self.controller.enabled);self.assertFalse(self.controller.held)
+    def test_duplicate_packet_after_stale_does_not_revive_previous_rate(self):
+        self.cfg.stale_seconds=2;self.cfg.coast_seconds=6
+        self.tick(3.1);self.assertFalse(self.controller.held)
+        self.ingest(3.2,12,11,1024);r=self.tick(3.2)
+        self.assertEqual(r.speed,0);self.assertEqual(r.cadence,0)
+        self.assertTrue(self.controller.enabled);self.assertFalse(self.controller.held)
+        self.assertIn("cadence 0 RPM",self.controller.reason)
+    def test_distinct_zero_speed_and_low_cadence_reasons(self):
+        self.controller.tick(Reading(0,80,None,2,"s","c",1,1),self.cfg,1.1,True)
+        self.assertIn("wheel speed is zero",self.controller.reason)
+        self.controller.tick(Reading(14,5,None,2,"s","c",1,1),self.cfg,1.2,True)
+        self.assertIn("cadence 5 RPM below",self.controller.reason)
+
 class MemoryStorageAudit(unittest.TestCase):
     def test_final_partial_second_and_epoch(self):
         with tempfile.TemporaryDirectory() as d:

@@ -1,6 +1,6 @@
 # ViceCycle — indoor cycling bridge
 
-**Version 0.2.0-rc.1 · Windows 11 x64 release candidate**
+**Version 0.2.0-rc.2 · Windows 11 x64 release candidate**
 
 Use your real bicycle's BLE speed and cadence sensors to drive an offline in-game bicycle through configurable keyboard input while retaining a physical controller's normal steering, camera, braking and interactions. The application runs locally, without an account, game-file changes, injected code, paid services or driver installation.
 
@@ -8,7 +8,7 @@ This candidate has passed desktop simulation and automated tests. Actual Windows
 
 ## Installation
 
-After the Windows build and prerelease have been published, download the `ViceCycle-0.2.0-rc.1-Windows-x64.zip` release asset from this repository. Extract the entire archive and open `ViceCycle/ViceCycle.exe`. Keep the bundled `_internal` directory next to the executable. No Python, IDE, terminal, or administrator privilege is needed for normal use. The build is unsigned; use only a trusted release and compare its SHA-256 checksum with the accompanying file.
+After the Windows build and prerelease have been published, download the `ViceCycle-0.2.0-rc.2-Windows-x64.zip` release asset from this repository. Extract the entire archive and open `ViceCycle/ViceCycle.exe`. Keep the bundled `_internal` directory next to the executable. No Python, IDE, terminal, or administrator privilege is needed for normal use. The build is unsigned; use only a trusted release and compare its SHA-256 checksum with the accompanying file.
 
 The application opens its setup guide on first launch. BLE runtime availability is checked automatically. If BLE discovery fails, use the Devices troubleshooting guidance; demo mode remains available even without an adapter.
 
@@ -36,7 +36,7 @@ In **Game**, refresh windows, select the game, confirm the verified offline bicy
 
 ViceCycle uses measured speed to vary the duty cycle of the confirmed pedal key; cadence gates output. Zero cadence stops pedal commands, leaving the game to coast naturally. The optional faster-pedal key is pulsed when the configured speed threshold is exceeded. XInput braking suppresses both output keys. If a controller is not XInput-compatible, ordinary controller input may still work in the game but automatic brake detection is unavailable; the app requires explicit acknowledgement before allowing that setup. A compatible physical controller is not replaced, intercepted or remapped.
 
-Stop cycling before menus, dismounting or other interactions. Focus loss, stale required sensors, disconnect, previously detected controller removal, emergency stop and normal close release input. Re-enable manually after recovery. No process can guarantee delivery of key-up from a forced termination, crash or OS failure. Never run online.
+Game displays a clear enabled/armed, arming or disabled status, alongside the commanded pedal duty, instantaneous key state and the output reason. Temporarily silent sensors are normal: when connected speed or cadence measurements become stale, ViceCycle releases both pedal keys, resets its output smoothing and stays armed. It resumes automatically only when both measurements are fresh and valid, the selected game remains focused, and braking is inactive. It may take a few new revolutions to establish a valid rate after a long rest. An actual BLE link disconnect, source change or reconnect epoch, game focus loss, previously detected controller removal, emergency stop and normal close still disarm cycling. Re-enable manually after those events. Stop cycling before menus, dismounting or other interactions. No process can guarantee delivery of key-up from a forced termination, crash or OS failure. Never run online.
 
 ## Workout and overlay
 

@@ -75,7 +75,19 @@ def run(screenshot_dir=None):
             app.show("Game");app.enable()
             until(lambda: app.controller.duty>.2)
             assert app.test_mode.get() and not app.guard.armed
+            until(lambda:"CYCLING ENABLED" in app.cycling_state.cget("text"))
+            assert app.enable_btn.cget("text")=="Disable cycling"
             capture("03-game")
+            # Silence the notifications without sending a disconnect event.
+            with patch.object(app.sim,"tick"):
+                until(lambda:"stale" in app.controller.reason,seconds=7)
+                assert app.controller.enabled and not app.controller.held and app.controller.duty==0
+                until(lambda:"stale" in app.output_reason.cget("text"))
+                assert "CYCLING ENABLED" in app.cycling_state.cget("text")
+                capture("03b-game-stale")
+            until(lambda:app.controller.duty>.1)
+            assert app.controller.enabled
+            capture("03c-game-resumed")
 
             app.show("Ride");app.record_btn.invoke();pump(2)
             assert app.db.id and app.db.summary()["duration"]>0
@@ -84,7 +96,7 @@ def run(screenshot_dir=None):
             capture("04-overlay");app.toggle_overlay();pump(.35)
             capture("05-ride")
             app.sim_cadence.set(0)
-            until(lambda: app.controller.reason=="Coasting",seconds=6)
+            until(lambda: app.controller.reason.startswith("Coasting"),seconds=6)
             assert not app.controller.held and app.controller.duty==0
             app.sim_cadence.set(78)
             until(lambda: app.controller.duty>.1)
@@ -96,6 +108,9 @@ def run(screenshot_dir=None):
             app.show("Devices");app.device_tree.selection_set("sim-speed");app.toggle_demo_link()
             until(lambda:not app.controller.enabled)
             assert not app.controller.held
+            assert "disconnected" in app.controller.reason
+            until(lambda:"CYCLING DISABLED" in app.cycling_state.cget("text"))
+            assert app.enable_btn.cget("text")=="Enable cycling"
             app.toggle_demo_link()
             until(lambda:app.read(time.monotonic()).speed is not None)
             assert not app.controller.enabled

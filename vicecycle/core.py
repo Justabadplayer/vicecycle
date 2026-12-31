@@ -147,7 +147,10 @@ class RevolutionChannel:
         if self.rate is None: return 0.0 if now-self.baseline >= coast else None
         # For slow cadences allow one recently measured revolution interval,
         # while bounding the wait using the configured coast timeout.
-        stop_after = max(coast, min(5, 1.3/self.rate)) if self.rate > 0 else coast
+        # A duplicate notification after a silent period must not revive an
+        # old moving rate. Never treat motion older than the freshness limit
+        # as acceleration, even with a longer configured coast interval.
+        stop_after = min(stale, max(coast, min(5, 1.3/self.rate))) if self.rate > 0 else min(stale,coast)
         return 0.0 if now-self.motion >= stop_after else self.rate
 
 @dataclass
@@ -199,6 +202,8 @@ class Reading:
     speed_epoch: int = 0
     cadence_epoch: int = 0
     hr_source: str = ""
+    speed_state: str = "unavailable"
+    cadence_state: str = "unavailable"
 
 class SensorHub:
     def __init__(self): self.devices: dict[str,Device] = {}
@@ -225,8 +230,22 @@ class SensorHub:
         speed=sp*c.wheel_mm*.0036 if sp is not None else None
         if speed is not None and speed>110:speed=None
         total=sd.wheel.total if sd and now-sd.wheel.receipt<=c.stale_seconds and (sp is None or speed is not None) else None
+        def channel_state(pref, device, attr, value):
+            if device is None:
+                if pref:
+                    assigned=self.devices.get(pref)
+                    if not assigned or assigned.status!="Connected":return "not connected"
+                    return "waiting for first measurement"
+                candidates=[d for d in pool if getattr(d,attr).count is not None]
+                return "multiple devices — assign role" if len(candidates)>1 else "waiting for sensor"
+            ch=getattr(device,attr)
+            if now-ch.receipt>c.stale_seconds:return "stale — no recent notifications"
+            if value is None:
+                return "invalid speed" if attr=="wheel" and sp is not None else "waiting for valid revolution interval"
+            return "stationary" if value==0 else "live"
         return Reading(speed,ca*60 if ca is not None else None,hr,total,sd.id if sd else "",cd.id if cd else "",
-                       sd.epoch if sd else 0,cd.epoch if cd else 0,hd.id if hd else "")
+                       sd.epoch if sd else 0,cd.epoch if cd else 0,hd.id if hd else "",
+                       channel_state(c.speed_device,sd,"wheel",speed),channel_state(c.cadence_device,cd,"crank",ca))
 
 class CyclingController:
     """Open-loop pulse-width modulation. Only the pedal key is owned here."""
@@ -237,7 +256,6 @@ class CyclingController:
         self.sources=None
         self.credit=0.;self.on_until=0.
         self.enabled=False
-        self.ever_valid=False
         self.duty=0.
         self.last=None
         self.held=False
@@ -255,26 +273,33 @@ class CyclingController:
         self.enabled=False; self.duty=0.; self.last=None; self.credit=0.;self.on_until=0.; self.reason=reason
         self.release()
     def start(self):
-        self.stop(); self.ever_valid=False; self.sources=None; self.enabled=True; self.reason="Waiting for sensors"
+        self.stop(); self.sources=None; self.enabled=True; self.reason="Waiting for speed and cadence"
     def tick(self,r:Reading,c:Config,now:float, focused:bool, brake:bool=False):
         dt=.05 if self.last is None else min(.2,max(0,now-self.last)); self.last=now
         if not self.enabled: self.release(); return
         def idle(reason):
             self.duty=0;self.credit=0.;self.on_until=0.; self.reason=reason; self.release()
         if not focused: self.stop("Game lost focus — re-enable cycling"); return
-        if r.speed is None or r.cadence is None:
-            if self.ever_valid: self.stop("Speed/cadence unavailable — re-enable cycling")
-            else: idle("Waiting for speed and cadence")
-            return
+        # A quiet BLE link is not a disconnected link. Source IDs and
+        # connection epochs stay stable through silent periods; real link
+        # changes must still latch the controller off, even without data.
         sources=(r.speed_source,r.speed_epoch,r.cadence_source,r.cadence_epoch)
         if self.sources is not None and sources!=self.sources:
-            self.stop("Sensor source changed — re-enable cycling");return
+            self.stop("Sensor source or connection changed — re-enable cycling");return
+        disconnected=[label for label,state in (("Speed",r.speed_state),("Cadence",r.cadence_state)) if state=="not connected"]
+        if disconnected:
+            self.stop(" / ".join(disconnected)+" sensor not connected — re-enable cycling");return
+        if brake: idle("Braking"); return
+        if r.speed is None or r.cadence is None:
+            waiting=[f"{label}: {state}" for label,value,state in
+                     (("Speed",r.speed,r.speed_state),("Cadence",r.cadence,r.cadence_state)) if value is None]
+            idle("Waiting for fresh sensor data — "+"; ".join(waiting));return
         self.sources=sources
-        self.ever_valid=True
         if not math.isfinite(r.speed) or not math.isfinite(r.cadence) or not 0<=r.speed<=110 or not 0<=r.cadence<=240:
             self.stop("Invalid measurement — re-enable cycling");return
-        if brake: idle("Braking"); return
-        if r.cadence < c.minimum_rpm or r.speed<=0: idle("Coasting"); return
+        if r.cadence < c.minimum_rpm:
+            idle(f"Coasting — cadence {r.cadence:.0f} RPM below {c.minimum_rpm:g} RPM minimum");return
+        if r.speed<=0: idle("Coasting — wheel speed is zero"); return
         target=max(0.,min(1.,r.speed*c.speed_multiplier/c.target_full_kmh))
         blend=1 if c.smoothing_seconds==0 else 1-math.exp(-dt/c.smoothing_seconds)
         self.duty += (target-self.duty)*blend

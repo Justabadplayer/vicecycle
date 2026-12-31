@@ -197,12 +197,14 @@ class ViceCycle:
         ttk.Checkbutton(p,text="Test mode: visualize output only; never send keyboard events",variable=self.test_mode,command=self.on_test_change).pack(anchor="w",pady=5)
         ttk.Checkbutton(p,text="Allow non-XInput controller (no automatic brake detection)",variable=self.allow_unmonitored_brake,command=self.emergency).pack(anchor="w",pady=5)
         controls=tk.Frame(p,bg=BG);controls.pack(fill="x",pady=15)
-        self.button(controls,"Enable cycling",self.enable,True).pack(side="left",padx=(0,8))
-        self.button(controls,"Stop cycling",self.emergency).pack(side="left",padx=8)
+        self.enable_btn=self.button(controls,"Enable cycling",self.enable,True);self.enable_btn.pack(side="left",padx=(0,8))
+        self.button(controls,"Stop cycling",lambda:self.emergency("Stopped manually — enable cycling to resume")).pack(side="left",padx=8)
         self.button(controls,"Calibration guide",self.calibrate).pack(side="left",padx=8)
-        self.input_status=self.label(p,"PEDAL OUTPUT  •  0%",16,GREEN,True);self.input_status.pack(anchor="w",pady=(8,4))
-        self.output_canvas=tk.Canvas(p,height=13,bg=PANEL2,highlightthickness=0);self.output_canvas.pack(fill="x",pady=6)
-        self.controller_status=self.label(p,"",10,SUB,wraplength=760,justify="left");self.controller_status.pack(anchor="w",pady=12)
+        self.cycling_state=self.label(p,"CYCLING DISABLED",14,WARN,True,wraplength=700,justify="left");self.cycling_state.pack(anchor="w",pady=(0,4))
+        self.input_status=self.label(p,"PEDAL OUTPUT  •  0%",16,GREEN,True);self.input_status.pack(anchor="w",pady=(2,2))
+        self.output_canvas=tk.Canvas(p,height=13,bg=PANEL2,highlightthickness=0);self.output_canvas.pack(fill="x",pady=4)
+        self.output_reason=self.label(p,"Disabled — enable cycling to start",10,SUB,wraplength=700,justify="left",anchor="nw",height=2);self.output_reason.pack(fill="x",anchor="w",pady=(3,0))
+        self.controller_status=self.label(p,"",10,SUB,wraplength=700,justify="left");self.controller_status.pack(anchor="w",pady=6)
         self.label(p,"Default GTA VI pad controls: RT/R2 = pedal, A/Cross = faster pedal, LT/L2 = brake. W is a candidate RT binding; check F1 for your actual keys. Optional A mapping must also be verified.",10,SUB,wraplength=760,justify="left").pack(anchor="w",pady=7)
         self.path_label=self.label(p,"Game directory: "+(self.c.game_dir or "Not configured (optional)"),9,SUB,wraplength=760,justify="left");self.path_label.pack(anchor="w",pady=5)
     def mapping_text(self):
@@ -315,7 +317,7 @@ class ViceCycle:
         if not selected:return
         id=selected[0]
         if id.startswith("sim-"):return
-        self.emergency();self.worker.disconnect(id);self.prefs.devices.pop(id,None)
+        self.emergency("Sensor manually disconnected — re-enable cycling");self.worker.disconnect(id);self.prefs.devices.pop(id,None)
         self.c=replace(self.c,**{k:"" for k in ("speed_device","cadence_device","hr_device") if getattr(self.c,k)==id})
         self.prefs.config=self.c;self.prefs.save()
         self.hub.status(id,"","Disconnected");self.refresh_devices()
@@ -371,21 +373,24 @@ class ViceCycle:
     def send_sprint(self,down):
         if self.test_mode.get() or self.sim_enabled.get():return
         if self.c.sprint_key:self.guard.output(self.c.sprint_key,down)
-    def emergency(self):
+    def emergency(self,reason="Disabled — enable cycling to start"):
         self.armed_until=0
-        try:self.controller.stop("Disabled")
+        try:self.controller.stop(reason)
         finally:self.guard.disarm();self.demo_output=False
     def enable(self):
-        if self.controller.enabled or self.armed_until:self.emergency();return
+        if self.controller.enabled or self.armed_until:self.emergency("Stopped manually — enable cycling to resume");return
         if self.test_mode.get() or self.sim_enabled.get():
             self.controller.start();return
         if not self.bridge.supported or not self.target or not self.confirmed.get():
-            self.pending_notice="Choose the actual gameplay window and confirm offline bicycle mode on Game.";self.show("Game");return
+            self.controller.reason="No confirmed gameplay window — select the game and verify the pedal mapping."
+            self.pending_notice=self.controller.reason;self.show("Game");return
         if not self.c.speed_device or not self.c.cadence_device:
-            self.pending_notice="Connect and identify both cycling sensor roles first.";self.show("Devices");return
+            self.controller.reason="Speed or cadence role not assigned — connect both sensors in Devices."
+            self.pending_notice=self.controller.reason;self.show("Devices");return
         pad,_=self.bridge.controller_status(self.c.brake,self.c.brake_deadzone)
         if self.c.brake!="None" and not pad and not self.allow_unmonitored_brake.get():
-            self.pending_notice="No XInput controller detected. Connect it, or explicitly allow unmonitored braking after verifying native brake behavior.";self.show("Game");return
+            self.controller.reason="No XInput controller detected — connect it or explicitly allow unmonitored braking."
+            self.pending_notice=self.controller.reason;self.show("Game");return
         self.had_xinput=pad
         if self.bridge.focused(self.target):
             self.guard.arm(self.target,self.c.stop_key);self.controller.start()
@@ -475,7 +480,7 @@ class ViceCycle:
             self.label(modal,line,11,TEXT,wraplength=516,justify="left").pack(anchor="w",padx=20,pady=5)
         self.button(modal,"Open settings",lambda:(modal.destroy(),self.show("Settings")),True).pack(anchor="e",padx=20,pady=10)
     def callback_error(self,typ,exc,tb):
-        self.emergency()
+        self.emergency(f"Application error: {exc} — cycling disabled")
         now=time.monotonic()
         if getattr(self,"last_error",("",0))[0]!=str(exc) or now-self.last_error[1]>15:
             self.last_error=(str(exc),now)
@@ -510,8 +515,17 @@ class ViceCycle:
                 if hub is self.hub and id not in self.prefs.devices:continue
                 if typ=="status":
                     _,name,state=args;hub.status(id,name,state)
-                    if hub is self.active_hub() and state!="Connected" and id in (getattr(self,"last_speed_source",""),getattr(self,"last_cadence_source","")):
-                        self.emergency();self.pending_notice="Cycling stopped: active speed or cadence sensor disconnected."
+                    # Only an explicit transport state change, not notification
+                    # silence, disarms a required sensor. Include selected roles
+                    # even while waiting for that sensor's first measurement.
+                    if hub is self.active_hub() and state!="Connected" and (self.controller.enabled or self.armed_until):
+                        selected=(self.c.speed_device,self.c.cadence_device) if hub is self.hub else ("sim-speed","sim-cadence")
+                        required=selected+(getattr(self,"last_speed_source",""),getattr(self,"last_cadence_source",""))
+                        if id in required:
+                            roles=[label for label,device_id in zip(("Speed","Cadence"),selected) if device_id==id]
+                            role=" / ".join(roles) or "Required"
+                            self.emergency(f"{role} sensor disconnected ({state}) — re-enable cycling")
+                            self.pending_notice=self.controller.reason
                 elif typ=="data":
                     _,char,data,ts=args
                     d=hub.get(id)
@@ -522,13 +536,13 @@ class ViceCycle:
         testing=self.test_mode.get() or self.sim_enabled.get()
         focused=testing or self.bridge.focused(self.target)
         # An explicit test/stop hotkey is honored whether or not game has focus.
-        for key,action in [(self.c.stop_key,self.emergency),(self.c.toggle_key,self.enable)]:
+        for key,action in [(self.c.stop_key,lambda:self.emergency("Emergency stop — re-enable cycling")),(self.c.toggle_key,self.enable)]:
             held=self.bridge.key_pressed(key)
             if held and not self.key_state.get(key,False):
                 if key==self.c.stop_key or focused:action()
             self.key_state[key]=held
         if self.armed_until:
-            if now>self.armed_until:self.emergency();self.pending_notice="Game window was not focused in time."
+            if now>self.armed_until:self.emergency("Game window was not focused in time — re-enable cycling");self.pending_notice=self.controller.reason
             elif focused:
                 self.armed_until=0;self.guard.arm(self.target,self.c.stop_key);self.controller.start()
         if self.controller.enabled and not testing and not self.guard.armed:
@@ -538,13 +552,13 @@ class ViceCycle:
         if self.sim_enabled.get():brake=self.demo_brake.get()
         if self.controller.enabled and not testing:
             if self.had_xinput and not pad:
-                self.emergency();self.pending_notice="Cycling disabled: XInput controller disconnected."
+                self.emergency("XInput controller disconnected — re-enable cycling");self.pending_notice=self.controller.reason
             self.had_xinput=pad
         self.controller.tick(r,self.c,now,focused,brake)
         if not self.controller.enabled and self.guard.armed:self.guard.disarm()
         try:self.db.tick(r,now,self.c.wheel_mm)
         except (sqlite3.Error,OSError) as e:
-            self.db.paused=True;self.emergency();self.pending_notice=f"Recording paused: storage write failed ({e}). Previously committed data is retained."
+            self.db.paused=True;self.emergency("Storage write failed — cycling disabled");self.pending_notice=f"Recording paused: storage write failed ({e}). Previously committed data is retained."
         if now-self.last_refresh<.2:return
         self.last_refresh=now
         stats=self.db.summary();factor=.621371 if self.c.units=="mi" else 1;unit="mi" if self.c.units=="mi" else "km"
@@ -561,17 +575,41 @@ class ViceCycle:
         for label,id,value in [("Speed",r.speed_source,r.speed),("Cadence",r.cadence_source,r.cadence),("HR","",r.hr)]:
             desc.append(f"{label}: "+("Live" if value is not None else "Waiting / stale"))
         self.connections.config(text="    •    ".join(desc))
-        self.mode_label.config(text=("SIMULATION / TEST   •   " if testing else "")+(("Cycling armed • focus game" if self.armed_until else self.controller.reason)),fg=GREEN if self.controller.enabled else WARN)
+        self.update_cycling_status(testing,now)
         self.record_btn.config(text="End workout" if self.db.id else "Start workout")
         self.pause_btn.config(text="Resume" if self.db.paused else "Pause",state="normal" if self.db.id else "disabled")
-        self.input_status.config(text=f'PEDAL OUTPUT  •  {self.controller.duty*100:.0f}%   {"KEY DOWN" if self.controller.held else "KEY UP"}{"  •  SPRINT" if self.controller.sprint_held else ""}')
-        self.output_canvas.delete("all");self.output_canvas.create_rectangle(0,0,self.output_canvas.winfo_width()*self.controller.duty,13,fill=GREEN,outline="")
         self.controller_status.config(text=f"Brake: {'ACTIVE' if brake else 'released'}  •  Focus: {'ready' if focused else 'not focused'}  •  "+("Test only" if testing else "XInput controller detected" if pad else "No XInput brake detection"))
         self.footer.config(text=self.pending_notice)
         if self.current=="Devices":self.refresh_devices()
         if self.overlay:
             self.ov1.config(text=f"{fmt(scaled(r.speed),1)} {unit}/h");self.ov2.config(text=f"{fmt(r.cadence)} rpm    {fmt(r.hr)} bpm")
             self.ov3.config(text=f'{duration(stats.get("duration",0))}  •  {stats.get("distance",0)*factor/1000:.2f} {unit}  •  {"LIVE" if r.speed is not None and r.cadence is not None else "STALE"}')
+    def update_cycling_status(self,testing,now):
+        c=self.controller
+        if self.armed_until:
+            state="ARMING — SWITCH TO GAME"
+            reason=f"Waiting for selected game focus ({max(0,int(self.armed_until-now)+1)} s remaining)."
+            button="Cancel arming"
+        elif c.enabled:
+            state="CYCLING ENABLED — ARMED"
+            reason=c.reason
+            if c.reason=="Pedaling" and not c.held:reason="Between pedal pulses — normal speed control"
+            button="Disable cycling"
+        else:
+            state="CYCLING DISABLED"
+            reason=c.reason
+            button="Enable cycling"
+        if testing:state+="  •  TEST ONLY"
+        color=GREEN if c.enabled else WARN
+        self.cycling_state.config(text=state,fg=color)
+        self.enable_btn.config(text=button)
+        self.mode_label.config(text=f"{state}  •  {reason}",fg=color,wraplength=700,justify="left")
+        percent=f"{c.duty*100:.1f}%" if 0<c.duty<.01 else f"{c.duty*100:.0f}%"
+        if 0<c.duty<.001:percent="<0.1%"
+        key=("SIMULATED KEY" if testing else "KEY")+(" DOWN" if c.held else " UP")
+        self.input_status.config(text=f'PEDAL OUTPUT  •  {percent}   {key}{"  •  SPRINT" if c.sprint_held else ""}')
+        self.output_reason.config(text=reason,fg=GREEN if c.held else SUB)
+        self.output_canvas.delete("all");self.output_canvas.create_rectangle(0,0,self.output_canvas.winfo_width()*c.duty,13,fill=GREEN,outline="")
     def close(self):
         if self.closed:return
         self.emergency();self.closed=True

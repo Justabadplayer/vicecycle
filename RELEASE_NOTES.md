@@ -1,12 +1,12 @@
-# ViceCycle 0.2.0-rc.1
+# ViceCycle 0.2.0-rc.2
 
-Windows 11 x64 portable release candidate. Extract the entire zip, open ViceCycle.exe, and follow the first-launch guide. No admin or manual runtime installation is required for normal packaged use.
+This Windows 11 x64 portable release candidate fixes the aggressive sensor timeout behavior reported with Magene S314 sensors.
 
-- Distinguishes identical-name BLE sensors by identifier and actual wheel/crank measurement mode.
-- Separate speed and cadence sources, optional standard BLE HR, remembered devices and reconnect.
-- Validated CSC counter/time rollover, stale/zero motion, outlier handling and source epochs.
-- Provisional configurable pedal key and optional faster-pedal key; XInput brake suppression, focus watchdog, emergency stop and disconnect handling.
-- Local workout recording, CSV export, profiles, setup guide, desktop overlay and safe demo mode.
-- 54 unit tests and actual interactive Linux demo workflow passed in development. This prerelease is gated on the Windows packaged smoke test.
+- Connected sensors may stop transmitting when stationary. Stale required measurements now release both pedal and optional faster-pedal keys without disarming cycling. Fresh, valid readings automatically resume control while the selected game remains focused and braking is inactive.
+- Zero speed, insufficient cadence, stale speed/cadence, initial measurement wait, braking and normal pulse gaps have distinct output reasons.
+- Actual disconnect, explicit disconnect, source/connection changes, game focus loss, emergency stop and application close still latch cycling off.
+- Duplicate stationary notifications cannot revive an old moving speed or cadence after timeout.
+- Game tab clearly displays ENABLED / DISABLED / ARMING, test-only state, pedal duty, key state, exact reason and a context-aware toggle button.
+- 63 automated tests passed locally. The release remains gated on the Windows package and graphical smoke tests.
 
-**Not yet hardware-verified:** Magene S314, Garmin vívoactive 6, real controller input coexistence, Darner v2026.12.30.01 keyboard mapping, in-game response or Windows performance. Use the checklist in VALIDATION.md. No FIT, ANT+ backend, virtual gamepad, direct game telemetry or exact speed synchronization. The unsigned package does not install game files or drivers.
+Extract the whole Windows ZIP and run ViceCycle.exe. Existing local device settings and workout history are preserved. Actual Magene, Garmin and Darner behavior still requires validation on the target PC. This update does not change game files or install drivers.

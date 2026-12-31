@@ -95,9 +95,13 @@ class InputTests(unittest.TestCase):
     def test_emergency_releases(self):
         self.controller.start();self.tick();self.controller.stop()
         self.assertEqual(self.events,[True,False]);self.assertFalse(self.controller.enabled)
-    def test_stale_data_releases_and_latches(self):
-        self.controller.start();self.tick();self.tick(Reading(None,80),.05);self.tick(now=.4)
-        self.assertEqual(self.events,[True,False]);self.assertFalse(self.controller.enabled)
+    def test_stale_data_releases_but_resumes_when_fresh(self):
+        self.controller.start();self.tick();self.tick(Reading(None,80),.05)
+        self.assertEqual(self.events,[True,False]);self.assertTrue(self.controller.enabled)
+        self.assertEqual(self.controller.duty,0)
+        self.assertIn("Speed",self.controller.reason)
+        self.tick(now=.4)
+        self.assertEqual(self.events,[True,False,True]);self.assertTrue(self.controller.enabled)
     def test_focus_loss(self):
         self.controller.start();self.tick();self.tick(focus=False,now=.05)
         self.assertEqual(self.events,[True,False]);self.assertFalse(self.controller.enabled)
