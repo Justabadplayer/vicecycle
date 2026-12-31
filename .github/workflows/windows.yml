@@ -1,0 +1,92 @@
+name: ViceCycle Windows build and release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: vicecycle-build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Platform-independent unit tests
+        run: python -m unittest discover -s tests -v
+  build:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Build and exercise the packaged Tk application
+        shell: cmd
+        run: build-windows.cmd
+      - name: Build portable zip and SHA-256 checksum
+        shell: pwsh
+        run: |
+          $version = python -c "from vicecycle import __version__; print(__version__)"
+          $zip = "ViceCycle-$version-Windows-x64.zip"
+          Compress-Archive -Path dist/ViceCycle -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Out-File -Encoding ascii "$zip.sha256"
+          "VERSION=$version" | Out-File -Encoding ascii -Append $env:GITHUB_ENV
+      - name: Upload verified portable application
+        uses: actions/upload-artifact@v4
+        with:
+          name: ViceCycle-Windows-x64-portable
+          path: |
+            ViceCycle-*-Windows-x64.zip
+            ViceCycle-*-Windows-x64.zip.sha256
+          if-no-files-found: error
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-build-diagnostics
+          path: |
+            self-test.log
+            build/ViceCycle/warn-ViceCycle.txt
+          if-no-files-found: ignore
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ViceCycle-Windows-x64-portable
+          path: release-assets
+      - name: Publish versioned prerelease if absent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver=$(python -c 'from vicecycle import __version__; print(__version__)')
+          tag="v$ver"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; preserving its assets."
+            exit 0
+          fi
+          gh release create "$tag" release-assets/* --target "$GITHUB_SHA" --prerelease \
+            --title "ViceCycle $ver — Windows portable candidate" \
+            --notes-file RELEASE_NOTES.md
